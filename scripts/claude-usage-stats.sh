@@ -11,7 +11,7 @@ PPID_FALLBACK="$PPID"
 : "${API_URL:=}"
 : "${API_KEY:=}"
 
-LOG_FILE="$SCRIPT_DIR/claude-usage-stats-log.json"
+LOG_FILE="$SCRIPT_DIR/sessions.json"
 CACHE_FILE="$SCRIPT_DIR/models-cache.json"
 
 # --- Serialize the log read-modify-write across concurrent hook calls ---
