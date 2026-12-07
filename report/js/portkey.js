@@ -47,14 +47,35 @@ async function fetchProviderJson(provider) {
   }
 }
 
+// ---- Strip Claude Code's variant qualifiers from a display name ----
+// Claude Code appends suffixes that no pricing key carries, e.g.
+// "Opus 4.6 (1M context)" / "Sonnet 4.6 (1M context)" for the long-context
+// variants. Their tokens ("context", "1m") match nothing in the pricing keys,
+// so token containment fails and the model is stranded unpriced — even though
+// the base name resolves cleanly to `claude-opus-4-6`. Strip the qualifier and
+// let the base name drive matching. Applied where the display name *is* the
+// lookup key, never to a slug-derived key (a real pricing id).
+function stripVariantQualifiers(name) {
+  let n = String(name || '');
+  if (!n) return n;
+  // Parenthesised/bracketed/bare context qualifiers: (1M context), [200K context], 1M context
+  n = n.replace(/[([{]?\s*\d+(?:\.\d+)?\s*[km]\s+context\s*[)\]}?]/gi, ' ');
+  // Any remaining parenthesised group that only restates the context window.
+  n = n.replace(/[([{]\s*[^)\]}]*context[^)\]}]*[)\]}]/gi, ' ');
+  return n.replace(/\s+/g, ' ').trim();
+}
+
 // ---- Model pricing lookup from bulk data ----
 // Exact key match, then normalized exact, then normalized containment
 // (e.g. "claude-sonnet-4-6" vs "claude-sonnet-4-6-20261101"); longest match wins.
 function lookupModelPricing(bulkData, modelName, freeHint) {
   if (!bulkData) return null;
-  let entry = bulkData[modelName];
+  // Variant qualifiers are stripped only when the name is the lookup target
+  // itself, i.e. a display name — a slug-derived modelKey never has them.
+  const lookupName = stripVariantQualifiers(modelName) || modelName;
+  let entry = bulkData[modelName] || bulkData[lookupName];
   if (!entry) {
-    const nk = normKey(modelName);
+    const nk = normKey(lookupName);
     if (nk) {
       for (const k of Object.keys(bulkData)) {
         if (normKey(k) === nk) { entry = bulkData[k]; break; }
@@ -68,7 +89,7 @@ function lookupModelPricing(bulkData, modelName, freeHint) {
         // normKey collapses separators and merges words ("nvidia nemotron" →
         // "nvidianemotron"), which breaks token matching.
         const nameFree = /free/.test(nk) || !!freeHint;
-        const nameTok = (String(modelName).toLowerCase().match(/[a-z]{3,}|\d{3,}/g) || [])
+        const nameTok = (lookupName.toLowerCase().match(/[a-z]{3,}|\d{3,}/g) || [])
           .filter(t => t.length >= 3);
         let best = null, bestLen = 0;
         for (const k of Object.keys(bulkData)) {

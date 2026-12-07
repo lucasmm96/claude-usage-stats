@@ -52,6 +52,13 @@ never overwritten by the sync.
   Matching within a provider file is fuzzy: exact key → normalized exact → substring
   containment (≥6 chars) or token containment (every ≥3-char word of the name appears in
   the key). Names containing "free" only match `:free` variants.
+- **Variant qualifiers are stripped before matching.** Claude Code appends suffixes no
+  pricing key carries — `Opus 4.6 (1M context)`, `Sonnet 4.6 (1M context)`, `(200K
+  context)`. Their words ("context", "1m") appear in no key, so token containment fails
+  and the model is stranded unpriced even though the base name resolves cleanly to
+  `claude-opus-4-6`. `stripVariantQualifiers()` removes the qualifier and lets the base
+  name drive matching. It is applied only where the display name *is* the lookup key,
+  never to a slug-derived key (a real pricing id).
 - **Free models are $0 by rule**: a model whose display name is `(Free)`, whose slug
   ends in `:free`, or that is the `openrouter/free` router is always priced $0, whatever
   the matched config says. The display name is authoritative because router sessions
