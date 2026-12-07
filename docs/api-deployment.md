@@ -41,10 +41,15 @@ After deploy, Vercel gives you a URL like `https://claude-usage-stats.vercel.app
 
 ### 4. Configure the hook
 
-Add to `~/.claude/claude-usage-stats/backup.conf`:
-```bash
-API_URL="https://claude-usage-stats.vercel.app"
-API_KEY="a3f8c2d1e9b04..."
+Set `API_URL` and `API_KEY` as environment variables for the hook process. The most reliable place
+is inline in the `statusLine.command` in `~/.claude/settings.json`:
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "API_URL=https://claude-usage-stats.vercel.app API_KEY=a3f8c2d1e9b04... bash ~/.claude/claude-usage-stats/claude-usage-stats.sh"
+  }
+}
 ```
 
 The hook uploads to `$API_URL/api/ingest` in a background subshell after every Claude response.
@@ -113,7 +118,7 @@ Managed in the Vercel dashboard → project `claude-usage-stats` → Settings �
 | Variable | Notes |
 |----------|-------|
 | `DATABASE_URL` | Neon connection string; rotate via Neon console |
-| `API_KEY` | Shared secret; rotate here + update `backup.conf` |
+| `API_KEY` | Shared secret; rotate here + update the hook's `API_KEY` env var |
 
 ---
 
@@ -129,8 +134,8 @@ Once the Vercel deployment is confirmed working:
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| `401 Unauthorized` | Wrong API key | Check key in Vercel env vars vs `.conf` |
+| `401 Unauthorized` | Wrong API key | Check key in Vercel env vars vs the hook's `API_KEY` env var |
 | `500 Internal Server Error` | `DATABASE_URL` missing or wrong | Verify var in Vercel dashboard |
 | Report shows no data | Haven't connected to Database source | Click Database button, enter API Key |
-| Hook doesn't upload | `API_URL` not in `.conf` | Add `API_URL=...` to `~/.claude/claude-usage-stats/backup.conf` |
+| Hook doesn't upload | `API_URL` not set for the hook process | Add `API_URL=...` to the `statusLine.command` in `~/.claude/settings.json` |
 | Cold start delay (~500ms) | First request after idle | Expected behavior for serverless |

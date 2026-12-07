@@ -177,11 +177,16 @@ See **[docs/api-deployment.md](docs/api-deployment.md)** for the full setup guid
 
 ### Configure the hook
 
-Add to `~/.claude/claude-usage-stats/backup.conf`:
+Set `API_URL` and `API_KEY` as environment variables for the hook process — the most reliable way
+is inline in the `statusLine.command` in `~/.claude/settings.json` (same pattern as `CLAUDE_USAGE_PROFILE` below):
 
-```bash
-API_URL="https://your-deployment.vercel.app"
-API_KEY="your-api-key"
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "API_URL=https://your-deployment.vercel.app API_KEY=your-api-key bash ~/.claude/claude-usage-stats/claude-usage-stats.sh"
+  }
+}
 ```
 
 If `API_URL` is not set, the upload block is skipped silently.
@@ -194,16 +199,21 @@ The script can also commit and push your log to a private git repository after e
 
 ### Setup
 
-Create a private repo on GitHub, clone it locally, then create `~/.claude/claude-usage-stats/backup.conf`:
+Create a private repo on GitHub, clone it locally, then set the environment variables for the hook
+process the same way, inline in `statusLine.command`:
 
-```bash
-BACKUP_REPO="$HOME/your-local-clone"   # absolute path to the local clone
-BACKUP_BRANCH="main"
-BACKUP_FILE="sessions.json"
-BACKUP_PUSH_INTERVAL=60                # min seconds between pushes
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "BACKUP_REPO=$HOME/your-local-clone BACKUP_BRANCH=main BACKUP_PUSH_INTERVAL=60 bash ~/.claude/claude-usage-stats/claude-usage-stats.sh"
+  }
+}
 ```
 
-Auth uses your existing git credentials — no credentials go in the config file.
+Only `BACKUP_REPO` is required — `BACKUP_BRANCH` (`main`), `BACKUP_FILE` (`sessions.json`) and
+`BACKUP_PUSH_INTERVAL` (`60`) fall back to those defaults when unset. Auth uses your existing git
+credentials — no credentials go in any config file.
 
 ---
 
@@ -228,11 +238,11 @@ When you rename a session in the Claude Code UI (or use `--title`), the new name
 - You may have an older version of the script that used `$PPID` instead of `session_id`. Re-copy the script from this repo.
 
 **Backup not pushing:**
-- Check that `BACKUP_REPO` points to a directory with a `.git` folder
+- Check that `BACKUP_REPO` is set in the hook's environment and points to a directory with a `.git` folder
 - Try pushing manually: `cd ~/your-local-clone && git push`
 
 **API upload not working:**
-- Check `API_URL` and `API_KEY` are set in `~/.claude/claude-usage-stats/backup.conf`
+- Check `API_URL` and `API_KEY` are set in the `statusLine.command` env prefix in `~/.claude/settings.json`
 - Test manually: `curl -H "Authorization: Bearer $API_KEY" $API_URL/api/sessions`
 - Check Vercel function logs for runtime errors
 

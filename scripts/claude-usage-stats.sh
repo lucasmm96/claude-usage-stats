@@ -4,16 +4,12 @@ SCRIPT_DIR="${CLAUDE_USAGE_STATS_STATE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")
 input=$(cat)
 PPID_FALLBACK="$PPID"
 
-# --- Optional backup config ---
-# Create backup.conf in the same directory as this script to enable background git push.
-BACKUP_REPO=""               # absolute path to local git clone
-BACKUP_BRANCH="main"
-BACKUP_FILE="sessions.json"
-BACKUP_PUSH_INTERVAL=60      # min seconds between pushes (default: 1 min)
-
-CONF="$SCRIPT_DIR/backup.conf"
-# shellcheck source=/dev/null
-[ -f "$CONF" ] && source "$CONF"
+: "${BACKUP_REPO:=}"
+: "${BACKUP_BRANCH:=main}"
+: "${BACKUP_FILE:=sessions.json}"
+: "${BACKUP_PUSH_INTERVAL:=60}"
+: "${API_URL:=}"
+: "${API_KEY:=}"
 
 LOG_FILE="$SCRIPT_DIR/claude-usage-stats-log.json"
 CACHE_FILE="$SCRIPT_DIR/models-cache.json"
