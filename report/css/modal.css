@@ -169,6 +169,11 @@
   cursor: pointer;
   transition: border-color var(--dur-fast) var(--ease-out);
 }
+/* Unpriced models in the dropdown. The <option> itself gets only the color
+   (browsers ignore most box styling there); the glyph in the label carries the
+   signal, and the strip below marks the select while such a model is chosen. */
+#p-model-select option.opt-unpriced { color: var(--orange); }
+#p-model-select.has-unpriced-selection { border-color: var(--unpriced-border); }
 #p-model-select:focus {
   outline: none;
   border-color: var(--accent);

@@ -131,6 +131,9 @@ function fmtCost(usd) {
 }
 
 // ---- Pricing modal (multi-model) ----
+// Text glyph, not an SVG: <option> can only hold plain text, so a red-highlighted
+// warning sign is the one way to mark unpriced models inside the native dropdown.
+const UNPRICED_GLYPH = '⚠';
 let _pricingModalTrigger = null;
 function openPricingModal() {
   if (!globalData) return;
@@ -148,8 +151,14 @@ function openPricingModal() {
     for (const m of models) {
       const opt = document.createElement('option');
       opt.value = m;
-      const hasPrice = data.prices[m] !== undefined;
-      opt.textContent = hasPrice ? `${m} — $${data.prices[m].input}/MTok` : m;
+      if (data.prices[m] !== undefined) {
+        opt.textContent = `${m} — $${data.prices[m].input}/MTok`;
+      } else {
+        // Unpriced models carry a warning glyph so the dropdown flags them at a glance.
+        opt.textContent = `${UNPRICED_GLYPH} ${m}`;
+        opt.classList.add('opt-unpriced');
+        opt.title = 'No price set — costs for this model fall back to $0';
+      }
       optg.appendChild(opt);
     }
     select.appendChild(optg);
@@ -199,6 +208,9 @@ function loadModelPrices() {
   const freeField = document.getElementById('p-free-field');
   const freeCb    = document.getElementById('p-free-cb');
 
+  select.classList.toggle('has-unpriced-selection',
+    modelName !== '__new__' && data.prices[modelName] === undefined);
+
   if (modelName === '__new__') {
     document.getElementById('p-model-name-field').style.display = '';
     document.getElementById('p-model-name').value = '';
@@ -240,8 +252,12 @@ function updateUnpricedBadge() {
     const hasPrice = data.prices[opt.value] !== undefined;
     if (hasPrice) {
       opt.textContent = `${opt.value} — $${data.prices[opt.value].input}/MTok`;
+      opt.classList.remove('opt-unpriced');
+      opt.removeAttribute('title');
     } else {
-      opt.textContent = opt.value;
+      opt.textContent = `${UNPRICED_GLYPH} ${opt.value}`;
+      opt.classList.add('opt-unpriced');
+      opt.title = 'No price set — costs for this model fall back to $0';
       unpricedCount++;
     }
   }

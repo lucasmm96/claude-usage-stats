@@ -79,7 +79,9 @@ never overwritten by the sync.
 ## Modal UI
 
 - Prices tab: model dropdown grouped by family, four price fields, free-model toggle,
-  resync button. Opens with no model preloaded.
+  resync button. Opens with no model preloaded. Priced models show `Name — $X/MTok`;
+  unpriced ones carry a `⚠` glyph (rendered in the warning color where the browser
+  honors option styling), a tooltip, and a warning border on the select while selected.
 - Configured tab: header row + one grid per model (name, 4 prices, sync date, remove).
   Inline source icons: `✓` Portkey, `✎` manual/legacy, `⚠` auto-population failed.
 - Manual entry: select "Other / Add manually" in the dropdown, or edit an existing model —
