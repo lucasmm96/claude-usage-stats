@@ -224,10 +224,11 @@ if (noPost) { console.log('Skipped DB sync (--no-post).'); process.exit(0); }
 
 // ---- phase 2: POST affected sessions ----
 if (!API_KEY) { console.error('API_KEY env var required for DB sync. Re-run with --no-post to skip.'); process.exit(1); }
-// transcript_md is local-only: it runs to megabytes per session and the serverless
-// request-body limit is 4.5 MB. Same strip as scripts/lib/build-api-delta.mjs.
+// `transcript` is sent separately: it runs to megabytes per session and the serverless
+// request-body limit is 4.5 MB. It travels on its own endpoint instead. Same
+// strip as scripts/lib/build-api-delta.mjs.
 const sessions = Object.fromEntries([...affectedSessions].map(id => {
-  const { transcript_md, ...rest } = data.sessions[id];
+  const { transcript, ...rest } = data.sessions[id];
   return [id, rest];
 }));
 console.log(`POSTing ${Object.keys(sessions).length} sessions to ${API_URL}/api/ingest ...`);

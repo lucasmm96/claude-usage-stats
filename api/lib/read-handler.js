@@ -15,6 +15,11 @@ async function readSessions(sql, query = {}) {
         s.started_at,
         s.last_activity_at,
         s.state,
+        -- Cheap availability flag only. The transcript itself is megabytes, so it
+        -- is never selected here; the report fetches it per session on demand.
+        EXISTS (
+          SELECT 1 FROM transcript_pieces tp WHERE tp.session_id = s.session_id
+        ) AS has_transcript,
         json_agg(
           json_build_object(
             'at', le.at,
@@ -40,6 +45,10 @@ async function readSessions(sql, query = {}) {
     // Reconstruct sessions.json format. Optional columns are always emitted,
     // with explicit nulls when unset — same shape the hook script writes
     // locally (docs/log-format.md), so an export can round-trip byte-exact.
+    //
+    // `has_transcript` is the one exception: an API-only annotation, not part of
+    // the local shape. The report's Export drops it (buildLocalSession rebuilds
+    // from a fixed key list), so the round trip is unaffected.
     const sessions = {};
     for (const row of results) {
       const sess = {
@@ -58,6 +67,8 @@ async function readSessions(sql, query = {}) {
           console.error(`[read] Failed to parse _state for ${row.session_id}:`, e.message);
         }
       }
+
+      sess.has_transcript = row.has_transcript === true;
 
       if (row.log && Array.isArray(row.log)) {
         sess.log = row.log

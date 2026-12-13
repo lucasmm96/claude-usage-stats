@@ -39,6 +39,17 @@ When prompted to set up the project, point it to `lucas-martins-menezes-projects
 
 After deploy, Vercel gives you a URL like `https://claude-usage-stats.vercel.app`.
 
+**The database schema applies itself.** Every request runs `initSchema` (`api/lib/db.js`), which
+creates whatever is missing — so a fresh Neon project needs no manual step. To apply the same
+statements by hand (a new table, a column added since your database was created, or just to see
+what should be there), run:
+
+```bash
+psql "$DATABASE_URL" -f api/schema.sql
+```
+
+It is idempotent and additive: safe on a fresh database and on one that already has data.
+
 ### 4. Configure the hook
 
 Set `API_URL` and `API_KEY` as environment variables for the hook process. The most reliable place

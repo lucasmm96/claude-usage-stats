@@ -350,6 +350,20 @@ JSEOF
   fi
 fi
 
+# ---------------------------------------------------------------------------
+echo ""
+echo "=== API SCHEMA TESTS (no database required) ==="
+# ---------------------------------------------------------------------------
+# api/schema.sql é a forma executável do initSchema em api/lib/db.js. Se os dois
+# divergirem, um banco criado de um jeito e um migrado do outro ficam diferentes,
+# e nada mais notaria.
+if node "$REPO_ROOT/tests/schema-check.mjs" >/dev/null 2>&1; then
+  pass "T-S1: api/schema.sql aplica as mesmas statements do db.js"
+else
+  fail "T-S1: $(node "$REPO_ROOT/tests/schema-check.mjs" 2>&1 | tr '\n' ' ')"
+fi
+
+# ---------------------------------------------------------------------------
 echo ""
 echo "=== REPORT UNIT TESTS (Node.js, no browser) ==="
 # ---------------------------------------------------------------------------
@@ -579,6 +593,90 @@ if [ -f "$FX_TMP/delta.json" ] \
   pass "T-T7: o delta da API exclui transcript e mantém a sessão"
 else
   fail "T-T7: o delta da API vazou a transcrição ou perdeu a sessão"
+fi
+
+# ---------------------------------------------------------------------------
+echo ""
+echo "=== TRANSCRIPT UPLOAD TESTS ==="
+# ---------------------------------------------------------------------------
+# A transcrição sobe em peças: o renderizador emite só os blocos novos, sem
+# cabeçalho e sem censo, e o cursor só avança depois de um POST bem-sucedido.
+
+UPD_TMP=$(make_test_env)
+UPD_FX="$UPD_TMP/pieces.jsonl"
+cat > "$UPD_FX" <<'FXEOF'
+{"type":"custom-title","customTitle":"pecas"}
+{"type":"user","message":{"role":"user","content":"pergunta um"},"timestamp":"2026-12-13T10:00:00.000Z","promptSource":"typed","sessionId":"u1"}
+{"type":"assistant","message":{"role":"assistant","model":"m","content":[{"type":"text","text":"resposta um"}]},"timestamp":"2026-12-13T10:00:05.000Z"}
+{"type":"user","message":{"role":"user","content":"pergunta dois"},"timestamp":"2026-12-13T10:01:00.000Z","promptSource":"typed"}
+{"type":"assistant","message":{"role":"assistant","model":"m","content":[{"type":"text","text":"resposta dois"}]},"timestamp":"2026-12-13T10:01:05.000Z"}
+FXEOF
+
+# T-U1 — a resposta final fica retida (pode ainda estar em streaming) e a peça
+# seguinte a emite, sem sobreposição nem buraco.
+node "$REPO_ROOT/scripts/lib/export-transcript.mjs" "$UPD_FX" --pieces --from 0 --block 0 --full \
+  2>"$UPD_TMP/r1" >"$UPD_TMP/p1" || true
+UPD_TO=$(sed -n 's/.*to: \([0-9]*\).*/\1/p' "$UPD_TMP/r1")
+UPD_BK=$(sed -n 's/.*blocks: [0-9]* -> \([0-9]*\).*/\1/p' "$UPD_TMP/r1")
+if grep -q "tail held back" "$UPD_TMP/r1" && [ "$UPD_BK" = "3" ] && ! grep -q "resposta dois" "$UPD_TMP/p1"; then
+  pass "T-U1: peça retém o bloco de assistente da cauda (parou no bloco $UPD_BK)"
+else
+  fail "T-U1: a cauda não foi retida como esperado (blocos=$UPD_BK)"
+fi
+
+# T-U2 — a montagem das peças reproduz exatamente o corpo do documento inteiro
+node "$REPO_ROOT/scripts/lib/export-transcript.mjs" "$UPD_FX" --pieces --from "$UPD_TO" --block "$UPD_BK" --full --flush-tail \
+  2>"$UPD_TMP/r2" >"$UPD_TMP/p2" || true
+node "$REPO_ROOT/scripts/lib/export-transcript.mjs" "$UPD_FX" --full 2>/dev/null >"$UPD_TMP/full.md"
+# O banco junta as peças com chr(10); é o que este nó faz aqui.
+UPD_OK=$(node -e "
+const fs=require('fs'), d=process.argv[1];
+const p1=fs.readFileSync(d+'/p1','utf8'), p2=fs.readFileSync(d+'/p2','utf8');
+const assembled=[p1,p2].join('\n');
+const full=fs.readFileSync(d+'/full.md','utf8');
+const s=full.indexOf('### 1 '), e=full.lastIndexOf('\n---\n');
+process.stdout.write(assembled === full.slice(s,e) ? 'yes' : 'no');
+" "$UPD_TMP" 2>/dev/null || echo no)
+if [ "$UPD_OK" = "yes" ]; then
+  pass "T-U2: as peças remontam exatamente o corpo do documento"
+else
+  fail "T-U2: a montagem das peças difere do documento inteiro"
+fi
+
+# T-U3 — o construtor envia as peças que ainda não subiram, e para depois disso
+node -e "
+const fs=require('fs');
+fs.writeFileSync(process.argv[1]+'/sessions.json', JSON.stringify({sessions:{u1:{
+  session_id:'u1', last_activity_at:'2026-12-13T10:02:00.000Z',
+  transcript:[{at:'2026-12-13T10:00:00.000Z',content:'### 1 · 10:00:00 · Humano\n\num\n'},
+              {at:'2026-12-13T10:01:00.000Z',content:'### 2 · 10:01:00 · Assistente\n\ndois\n'}],
+  log:[{at:'2026-12-13T10:02:00.000Z',input_tokens:1}]}}}));
+" "$UPD_TMP"
+node "$REPO_ROOT/scripts/lib/build-transcript-upload.mjs" "$UPD_TMP/sessions.json" u1 "$UPD_TMP/cursor" "$UPD_TMP/payload.json" 2>/dev/null || true
+UPD_N=$(node -e "const p=JSON.parse(require('fs').readFileSync(process.argv[1]+'/payload.json','utf8'));process.stdout.write(String(p.pieces.length))" "$UPD_TMP" 2>/dev/null || echo 0)
+mv -f "$UPD_TMP/cursor.next" "$UPD_TMP/cursor" 2>/dev/null || true
+rm -f "$UPD_TMP/payload.json"
+node "$REPO_ROOT/scripts/lib/build-transcript-upload.mjs" "$UPD_TMP/sessions.json" u1 "$UPD_TMP/cursor" "$UPD_TMP/payload.json" 2>/dev/null || true
+UPD_AGAIN=$([ -f "$UPD_TMP/payload.json" ] && echo yes || echo no)
+if [ "$UPD_N" = "2" ] && [ "$UPD_AGAIN" = "no" ]; then
+  pass "T-U3: o construtor envia as 2 peças pendentes e depois para"
+else
+  fail "T-U3: peças=$UPD_N reenvio=$UPD_AGAIN"
+fi
+
+# T-U4 — depois do cursor avançado, só a peça nova é enviada
+node -e "
+const fs=require('fs');
+const d=JSON.parse(fs.readFileSync(process.argv[1]+'/sessions.json','utf8'));
+d.sessions.u1.transcript.push({at:'2026-12-13T10:03:00.000Z',content:'### 3 · 10:03:00 · Humano\n\ntres\n'});
+fs.writeFileSync(process.argv[1]+'/sessions.json', JSON.stringify(d));
+" "$UPD_TMP"
+node "$REPO_ROOT/scripts/lib/build-transcript-upload.mjs" "$UPD_TMP/sessions.json" u1 "$UPD_TMP/cursor" "$UPD_TMP/payload.json" 2>/dev/null || true
+UPD_LAST=$(node -e "const p=JSON.parse(require('fs').readFileSync(process.argv[1]+'/payload.json','utf8'));process.stdout.write(p.pieces.length+'|'+p.pieces[0].at)" "$UPD_TMP" 2>/dev/null || echo "0|")
+if [ "$UPD_LAST" = "1|2026-12-13T10:03:00.000Z" ]; then
+  pass "T-U4: só a peça nova é enviada, com o 'at' dela"
+else
+  fail "T-U4: payload inesperado ($UPD_LAST)"
 fi
 
 # ---------------------------------------------------------------------------

@@ -26,7 +26,14 @@ let totalEntries = 0;
 let batch = 0;
 
 for (let i = 0; i < entries.length; i += BATCH) {
-  const chunk = Object.fromEntries(entries.slice(i, i + BATCH));
+  // The transcript is stripped, like build-api-delta.mjs does for the hook: it
+  // runs to megabytes per session and this posts BATCH sessions per request,
+  // which would blow the 4.5 MB serverless body limit. Sessions first, then
+  // their transcript pieces on /api/transcript.
+  const chunk = Object.fromEntries(entries.slice(i, i + BATCH).map(([id, s]) => {
+    const { transcript, ...rest } = s;
+    return [id, rest];
+  }));
   const logCount = Object.values(chunk).reduce((a, s) => a + (s.log || []).length, 0);
   batch++;
 
