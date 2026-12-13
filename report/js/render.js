@@ -374,11 +374,23 @@ function renderDetail(sess) {
   )];
   const modelDisplay = entryModels.length > 0 ? entryModels.join(', ') : (sess.model || '—');
 
+  // The viewer holds a snapshot of one session; don't leave it showing another.
+  closeTranscriptForSession(sess.session_id);
+
+  // A local file, a URL or a GitHub repo carries the transcript itself; the
+  // Database source carries only the flag, and the text is fetched on demand.
+  const hasTranscript = Array.isArray(sess.transcript) || sess.has_transcript === true;
+
   detail.innerHTML = `
     <div class="detail-header">
       <button class="btn btn-sm detail-back" type="button" onclick="backToSessions()" aria-label="Back to sessions">${ICONS.chevronLeft}Sessions</button>
-      <h2>${sess.session_name || sess.session_id}</h2>
-      <p>${modelDisplay} &middot; ${fmtDt(sess.started_at)} &middot; ${fmtDur(sess.started_at, sess.last_activity_at)} &middot; ${st.exch.length} exchanges</p>
+      <div class="detail-head-row">
+        <div>
+          <h2>${sess.session_name || sess.session_id}</h2>
+          <p>${modelDisplay} &middot; ${fmtDt(sess.started_at)} &middot; ${fmtDur(sess.started_at, sess.last_activity_at)} &middot; ${st.exch.length} exchanges</p>
+        </div>
+        ${hasTranscript ? `<button class="btn btn-sm detail-transcript" type="button" onclick="openTranscriptModal()">${ICONS.transcript}Transcript</button>` : ''}
+      </div>
     </div>
     <div class="detail-stats">
       <div><div class="ds-label">Total tokens</div><div class="ds-val">${fmtN(st.total)}</div></div>

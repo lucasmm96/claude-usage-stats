@@ -82,8 +82,11 @@ document.getElementById('api-modal-overlay').addEventListener('click', e => {
 document.getElementById('daily-modal-overlay').addEventListener('click', e => {
   if (e.target === document.getElementById('daily-modal-overlay')) closeDailyModal();
 });
+document.getElementById('transcript-modal-overlay').addEventListener('click', e => {
+  if (e.target === document.getElementById('transcript-modal-overlay')) closeTranscriptModal();
+});
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeModal(); closePricingModal(); closeApiModal(); closeDailyModal(); closeLoadMenu(); }
+  if (e.key === 'Escape') { closeModal(); closePricingModal(); closeApiModal(); closeDailyModal(); closeTranscriptModal(); closeLoadMenu(); }
 });
 
 // Focus trap inside every dialog: Tab cycles within the open modal only.
@@ -101,7 +104,7 @@ function attachFocusTrap(overlay) {
     else if (!e.shiftKey && document.activeElement === last) { first.focus(); e.preventDefault(); }
   });
 }
-['modal-overlay', 'api-modal-overlay', 'pricing-modal-overlay', 'daily-modal-overlay'].forEach(id => {
+['modal-overlay', 'api-modal-overlay', 'pricing-modal-overlay', 'daily-modal-overlay', 'transcript-modal-overlay'].forEach(id => {
   const overlay = document.getElementById(id);
   if (overlay) attachFocusTrap(overlay);
 });

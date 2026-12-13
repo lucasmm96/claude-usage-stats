@@ -34,6 +34,8 @@ const ICONS = {
   edit: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.8 2.8l2.4 2.4L6 12.4H3.6v-2.4z"/></svg>',
   warning: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5l6 10.5H2z"/><path d="M8 6v4"/><path d="M8 12.1v.01"/></svg>',
   chevronLeft: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3.5L5 8l4.5 4.5"/></svg>',
+  copy: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.9" y="5.9" width="7.35" height="7.35" rx="1.6"/><path d="M10.1 5.9V4.35a1.6 1.6 0 0 0-1.6-1.6H4.35a1.6 1.6 0 0 0-1.6 1.6v4.15a1.6 1.6 0 0 0 1.6 1.6H5.9"/></svg>',
+  transcript: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.9h6l3 3v7.2H3.5z"/><path d="M9.5 2.9v3h3"/><path d="M5.6 8.6h4.8"/><path d="M5.6 10.8h4.8"/></svg>',
 };
 
 const MOBILE_BREAKPOINT = 760;

@@ -501,6 +501,64 @@ async function dailyModalState(ctx) {
   return { checks, screenshots: [shot] };
 }
 
+async function transcriptModalState(ctx) {
+  const { cdp, port } = ctx;
+  const checks = [];
+  await setupState(cdp, { viewport: desktop, scheme: 'dark' });
+  await navigate(cdp, `http://127.0.0.1:${port}/report/?data=${encodeURIComponent(`http://127.0.0.1:${port}/examples/sessions.example.json`)}&v=${Date.now()}`, null,
+    "document.body.classList.contains('has-data') && document.querySelectorAll('.sess-item').length > 0");
+
+  // The example file carries a transcript on its first session.
+  await cdp.eval(`(() => {
+    const items = [...document.querySelectorAll('.sess-item')];
+    const target = items.find(el => (el.textContent || '').includes('Feature implementation')) || items[0];
+    target.click();
+    return true;
+  })()`);
+  const hasButton = await waitFor(() => cdp.eval("!!document.querySelector('.detail-transcript')"), 4000);
+  check(checks, 'transcript button shown for a session that has one', hasButton, String(hasButton));
+  if (!hasButton) return { checks, screenshots: [] };
+
+  // Focus first: a programmatic click does not move focus, and the point of the
+  // last check is that focus comes back to the control that opened the dialog.
+  await cdp.eval("(() => { const b = document.querySelector('.detail-transcript'); b.focus(); b.click(); return true; })()");
+  const opened = await waitFor(() => cdp.eval("document.getElementById('transcript-modal-overlay').classList.contains('open')"), 4000);
+  const data = await cdp.eval(`({
+    open: document.getElementById('transcript-modal-overlay').classList.contains('open'),
+    focusInside: document.getElementById('transcript-modal-overlay').contains(document.activeElement),
+    tabs: [...document.querySelectorAll('#transcript-modal-overlay .modal-tab')].map(b => b.textContent.trim()),
+    source: !!document.querySelector('#tx-panel-raw .tx-source'),
+    highlights: document.querySelectorAll('#tx-panel-raw .syn-heading').length,
+    overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
+  })`);
+  check(checks, 'transcript modal opens', opened && data.open, JSON.stringify(data));
+  check(checks, 'focus enters dialog', data.focusInside, JSON.stringify(data));
+  check(checks, 'two tabs', data.tabs.length === 2, JSON.stringify(data.tabs));
+  check(checks, 'raw Markdown shown as highlighted source', data.source && data.highlights > 0, JSON.stringify(data));
+  check(checks, 'no horizontal overflow', !data.overflow, String(data.overflow));
+  const shotRaw = await capture(cdp, 'transcript-modal-raw-dark-1440x1000');
+
+  await cdp.eval("switchTranscriptTab('rendered')");
+  const rendered = await cdp.eval(`({
+    active: document.getElementById('tx-panel-rendered').classList.contains('active'),
+    blocks: document.querySelectorAll('#tx-panel-rendered .tx-body > *').length
+  })`);
+  check(checks, 'rendered tab builds the document', rendered.active && rendered.blocks > 0, JSON.stringify(rendered));
+  const shotRendered = await capture(cdp, 'transcript-modal-rendered-dark-1440x1000');
+
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await waitFor(() => cdp.eval("!document.getElementById('transcript-modal-overlay').classList.contains('open')"), 4000);
+  const closed = await cdp.eval(`({
+    open: document.getElementById('transcript-modal-overlay').classList.contains('open'),
+    inside: document.getElementById('transcript-modal-overlay').contains(document.activeElement),
+    focusClass: String(document.activeElement.className)
+  })`);
+  check(checks, 'Escape closes dialog', !closed.open, JSON.stringify(closed));
+  check(checks, 'focus returns to the transcript button', /detail-transcript/.test(closed.focusClass) && !closed.inside, JSON.stringify(closed));
+  return { checks, screenshots: [shotRaw, shotRendered] };
+}
+
 async function mobileState(ctx) {
   const { cdp, port } = ctx;
   const checks = [];
@@ -597,6 +655,7 @@ async function run() {
       ['priced', () => pricedState(ctx, 'priced', fixtures.priced.prices, false)],
       ['partial-priced', () => pricedState(ctx, 'partial-priced', fixtures['partial-priced'].prices, true)],
       ['daily-modal', () => dailyModalState(ctx)],
+      ['transcript-modal', () => transcriptModalState(ctx)],
       ['mobile', () => mobileState(ctx)],
       ['reduced-motion', () => mediaState(ctx, 'reduced-motion', { reducedMotion: true })],
       ['reduced-transparency', () => mediaState(ctx, 'reduced-transparency', { reducedTransparency: true })],

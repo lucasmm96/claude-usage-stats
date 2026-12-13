@@ -46,6 +46,16 @@
   --unpriced-bg: color-mix(in srgb, var(--orange) 15%, transparent);
   --unpriced-border: color-mix(in srgb, var(--orange) 30%, transparent);
 
+  /* Code viewer — the transcript modal. Its own surface, so the block reads as
+     a well inside the modal's --surface; and the three syntax roles the raw
+     Markdown highlight needs. No syntax palette existed before, which is why
+     these are new rather than reused. */
+  --code-bg: #0d1117;
+  --code-border: #30363d;
+  --syn-heading: #58a6ff;
+  --syn-fence: #8b949e;
+  --syn-code: #d2a8ff;
+
   /* Spacing (4px base, scales with the user's text size) */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -116,5 +126,10 @@
     --chart-grid: rgba(0, 0, 0, 0.06);
     --chart-bar-border: rgba(0, 0, 0, 0.18);
     --model-color-fallback: #64748b;
+    --code-bg: #ffffff;
+    --code-border: #d0d7de;
+    --syn-heading: #0969da;
+    --syn-fence: #656d76;
+    --syn-code: #8250df;
   }
 }

@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="css/detail.css">
   <link rel="stylesheet" href="css/log-table.css">
   <link rel="stylesheet" href="css/modal.css">
+  <link rel="stylesheet" href="css/transcript.css">
   <link rel="stylesheet" href="css/motion.css">
 </head>
 <body>
@@ -297,6 +298,25 @@
   </div>
 </div>
 
+<!-- Session transcript viewer -->
+<div class="modal-overlay" id="transcript-modal-overlay">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="transcript-title">
+    <button class="modal-close" onclick="closeTranscriptModal()" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8"/><path d="M12 4l-8 8"/></svg></button>
+    <h2 id="transcript-title">Transcript</h2>
+    <div class="modal-tabs" role="tablist">
+      <button type="button" class="modal-tab active" id="tx-tab-btn-raw" role="tab" aria-selected="true" aria-controls="tx-panel-raw" onclick="switchTranscriptTab('raw')">Markdown</button>
+      <button type="button" class="modal-tab" id="tx-tab-btn-rendered" role="tab" aria-selected="false" aria-controls="tx-panel-rendered" onclick="switchTranscriptTab('rendered')">Rendered</button>
+    </div>
+    <div class="modal-tab-panel active" id="tx-panel-raw" role="tabpanel" aria-labelledby="tx-tab-btn-raw"></div>
+    <div class="modal-tab-panel" id="tx-panel-rendered" role="tabpanel" aria-labelledby="tx-tab-btn-rendered"></div>
+    <div class="modal-actions">
+      <span class="tx-status" id="tx-status" role="status" aria-live="polite"></span>
+      <div class="spacer"></div>
+      <button type="button" class="btn btn-sm" id="tx-copy-btn" onclick="copyTranscript()"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.9" y="5.9" width="7.35" height="7.35" rx="1.6"/><path d="M10.1 5.9V4.35a1.6 1.6 0 0 0-1.6-1.6H4.35a1.6 1.6 0 0 0-1.6 1.6v4.15a1.6 1.6 0 0 0 1.6 1.6H5.9"/></svg>Copy</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script src="js/config.js"></script>
@@ -312,6 +332,7 @@
 <script src="js/github.js"></script>
 <script src="js/api.js"></script>
 <script src="js/daily-chart.js"></script>
+<script src="js/transcript.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

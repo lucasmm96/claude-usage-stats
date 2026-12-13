@@ -1,0 +1,126 @@
+/* Transcript viewer — the modal that shows a session's conversation.
+   The shell (overlay, panel, tabs, close, actions) is modal.css; this file adds
+   only the size of this modal and the two ways of reading the text. */
+
+#transcript-modal-overlay .modal {
+  width: 50%;
+  height: 50%;
+  overflow: hidden; /* the tab panels scroll, not the shell */
+}
+/* Below the mobile breakpoint half the screen is unusable, so the modal takes
+   almost all of it. */
+@media (max-width: 760px) {
+  #transcript-modal-overlay .modal {
+    width: calc(100vw - var(--space-4));
+    height: calc(100dvh - var(--space-6));
+  }
+}
+
+.tx-note {
+  padding: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.tx-status {
+  flex: 1 1 auto;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+/* ---- source: raw Markdown, highlighted ---- */
+.tx-source {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-3);
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--text);
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: var(--radius-sm);
+}
+.syn-heading { color: var(--syn-heading); font-weight: 600; }
+.syn-fence   { color: var(--syn-fence); }
+.syn-code    { color: var(--syn-code); }
+.syn-strong  { color: var(--text); font-weight: 600; }
+
+/* ---- rendered ---- */
+.tx-body {
+  padding: var(--space-1) 0;
+  color: var(--text);
+  font-size: var(--text-base);
+  line-height: 1.6;
+}
+.tx-body h3,
+.tx-body h4,
+.tx-body h5 {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-base);
+  font-weight: 600;
+  letter-spacing: var(--tracking-normal);
+  color: var(--syn-heading);
+}
+.tx-body h3 { font-size: var(--text-md); }
+.tx-body h3:first-child,
+.tx-body h4:first-child,
+.tx-body h5:first-child { margin-top: 0; }
+.tx-body p { margin: 0 0 var(--space-3); white-space: pre-wrap; }
+.tx-body hr {
+  margin: var(--space-4) 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.tx-body code {
+  padding: 0 var(--space-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--syn-code);
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: var(--radius-sm);
+}
+.tx-code {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-3);
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--text);
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: var(--radius-sm);
+}
+.tx-body .tx-table {
+  width: 100%;
+  margin: 0 0 var(--space-3);
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.tx-body .tx-table th,
+.tx-body .tx-table td {
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+  border: 1px solid var(--border);
+}
+.tx-body .tx-table th { color: var(--muted); font-weight: 600; }
+.tx-body .tx-list {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-5);
+}
+.tx-body .tx-list li { margin-bottom: var(--space-1); }
+
+/* The clipboard fallback parks an offscreen textarea to select from. */
+.tx-clip {
+  position: fixed;
+  top: -1000px;
+  left: 0;
+  opacity: 0;
+}

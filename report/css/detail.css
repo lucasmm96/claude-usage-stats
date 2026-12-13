@@ -40,6 +40,15 @@
 }
 .detail-header h2 { font-size: var(--text-lg); font-weight: 600; letter-spacing: var(--tracking-tight); }
 .detail-header p { font-size: var(--text-sm); color: var(--muted); margin-top: 3px; }
+/* The title and its transcript button share a row, so the button stays put
+   while a long session name wraps. */
+.detail-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.detail-transcript { flex-shrink: 0; }
 .detail-back { display: none; margin-bottom: var(--space-2); }
 .detail-back svg { width: 14px; height: 14px; }
 @media (max-width: 760px) {

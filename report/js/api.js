@@ -14,6 +14,26 @@ async function fetchFromApi(apiUrl, apiKey) {
   return res.text();
 }
 
+// Fetches one session's transcript. Unlike the session list — which ships every
+// session and is polled every minute — this is megabytes, so it is asked for
+// only when someone opens the viewer. Returns '' when the session has no pieces.
+async function fetchTranscript(sessionId) {
+  const apiUrl = localStorage.getItem(LS_API_URL) || '';
+  const apiKey = localStorage.getItem(LS_API_KEY) || '';
+  if (!apiKey) throw new Error('No API key configured for the Database source');
+
+  const base = (apiUrl || '').replace(/\/$/, '');
+  const url = base + '/api/transcript?session_id=' + encodeURIComponent(sessionId);
+  const res = await fetch(url, { headers: { 'Authorization': `Bearer ${apiKey}` } });
+  if (res.status === 401) throw new Error('Invalid API key (401 Unauthorized)');
+  if (res.status === 403) throw new Error('Access denied (403 Forbidden)');
+  if (res.status === 404) throw new Error('Transcript endpoint not found (404) — the API may need redeploying');
+  if (!res.ok) throw new Error(`API error: ${res.status} ${res.statusText}`);
+
+  const data = await res.json();
+  return data && typeof data.transcript === 'string' ? data.transcript : '';
+}
+
 async function tryAutoLoadApi() {
   let apiUrl, apiKey;
   try {
