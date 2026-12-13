@@ -2,9 +2,13 @@
    The shell (overlay, panel, tabs, close, actions) is modal.css; this file adds
    only the size of this modal and the two ways of reading the text. */
 
+/* The transcript is a long vertical document, so the box is narrow and tall:
+   half the width keeps the measure readable, and most of the height shows the
+   conversation instead of a few lines of it. The base .modal still caps both
+   (modal.css), so a short viewport gets a sane box rather than an overflow. */
 #transcript-modal-overlay .modal {
   width: 50%;
-  height: 50%;
+  height: 90%;
   overflow: hidden; /* the tab panels scroll, not the shell */
 }
 /* Below the mobile breakpoint half the screen is unusable, so the modal takes
