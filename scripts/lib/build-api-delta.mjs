@@ -2,10 +2,10 @@
 // Builds the session delta that the hook POSTs to /api/ingest.
 //
 // The session transcript is deliberately stripped: it runs to megabytes per
-// session, and the serverless request-body limit is 4.5 MB. Shipping it would
-// make the ingest fail — and the hook only advances its cursor on success, so
-// it would retry the same oversized payload forever, silently. The transcript
-// is a local (and backup-repo) concern, not a database one.
+// session, and the serverless request-body limit is 4.5 MB. Shipping it here
+// would make the ingest fail — and the hook only advances its cursor on success,
+// so it would retry the same oversized payload forever, silently. It travels on
+// its own endpoint (POST /api/transcript), one exchange at a time.
 //
 // Usage: node build-api-delta.mjs <log-file> <cursor-file> <out-file>
 
@@ -27,7 +27,7 @@ const cutoff = (!cursor || cursor < sevenDaysAgo) ? sevenDaysAgo : cursor;
 const out = {};
 for (const [id, sess] of Object.entries(data.sessions || {})) {
   if (!sess.last_activity_at || sess.last_activity_at >= cutoff) {
-    const { transcript_md, ...rest } = sess;
+    const { transcript, ...rest } = sess; // travels on /api/transcript instead
     out[id] = rest;
   }
 }

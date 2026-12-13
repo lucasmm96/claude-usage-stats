@@ -63,6 +63,10 @@ const exchange_total     = input_tokens + cache_read_tokens + cache_write_tokens
 // line, so an absurd transcript is skipped rather than allowed to stall it.
 const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
 
+// How long a session must be quiet before its trailing assistant block is
+// appended. Until then that block could still be growing.
+const TRANSCRIPT_IDLE_MS = 5 * 60 * 1000;
+
 let rawLog = '';
 let data = { sessions: {} };
 try { rawLog = fs.readFileSync(logFile, 'utf8'); data = JSON.parse(rawLog); } catch(e) {}
@@ -75,7 +79,8 @@ let sess = data.sessions[sessionId] ?? {
   model,
   started_at: nowIso,
   last_activity_at: nowIso,
-  _state: { total_in: 0, total_out: 0, last_ctx: 0, custom_title: null, title_scan_offset: 0, transcript_src: null },
+  _state: { total_in: 0, total_out: 0, last_ctx: 0, custom_title: null, title_scan_offset: 0,
+            transcript_offset: 0, transcript_block: 0, transcript_checked: null },
   log: []
 };
 
@@ -152,31 +157,50 @@ if (transcriptPath) {
   } catch(e) {}
 }
 
-// --- Full session transcript, rendered to Markdown (no clipping) ---
-// Regenerated whole whenever the transcript file changed, rather than appended
-// block by block: the renderer emits one document whose header stats and
-// skipped-record census depend on every record, and it buffers assistant
-// records until a record of another type arrives. Rendering is deterministic,
-// so an unchanged transcript yields an identical string and the write below is
-// still skipped — the streaming-artifact dedup invariant survives.
-let transcript_md  = sess.transcript_md ?? null;
-let transcript_src = st.transcript_src ?? null; // change gate: "<size>:<mtimeMs>"
+// --- Session transcript, appended one piece per exchange ---
+// Stored as an array of pieces, like `log`: an exchange appends the blocks it
+// produced, so the cost of an exchange is the size of the new blocks rather than
+// the size of the whole conversation. That is also the shape the database stores
+// (transcript_pieces), so uploading needs no re-rendering.
+//
+// A piece is only appended once it is complete. The renderer buffers assistant
+// records until a record of another type arrives, so a trailing assistant block
+// can still grow while a response streams; it is held back until either a later
+// record closes it or the session has been quiet long enough to be sure.
+let transcript        = Array.isArray(sess.transcript) ? sess.transcript : [];
+let transcript_offset = st.transcript_offset ?? 0; // byte offset consumed so far
+let transcript_block  = st.transcript_block  ?? 0; // block number reached
+let transcript_checked = st.transcript_checked ?? null; // "<size>:<mtimeMs>" last examined
 if (transcriptPath && exportScript) {
   try {
-    const ts   = fs.statSync(transcriptPath);
-    const gate = ts.size + ':' + Math.round(ts.mtimeMs);
-    if (gate !== transcript_src || !transcript_md) {
-      if (ts.size <= MAX_TRANSCRIPT_BYTES) {
-        transcript_md = require('child_process').execFileSync(
-          process.execPath, [exportScript, transcriptPath, '--full'],
-          // maxBuffer defaults to 1 MiB; a real transcript renders well past that,
-          // and ENOBUFS would silently disable capture for the largest sessions.
-          { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
-        );
-        transcript_src = gate;
+    const ts      = fs.statSync(transcriptPath);
+    // A smaller file is a different transcript — a --resume that landed in
+    // another project directory. Rewind so its records get read; the block
+    // counter keeps going, so the assembled document stays coherent.
+    if (ts.size < transcript_offset) { transcript_offset = 0; transcript_checked = null; }
+    const gate    = ts.size + ':' + Math.round(ts.mtimeMs);
+    const idle    = Date.now() - Date.parse(sess.last_activity_at ?? nowIso) >= TRANSCRIPT_IDLE_MS;
+    const pending = ts.size > transcript_offset; // a held-back tail is waiting
+    if (ts.size <= MAX_TRANSCRIPT_BYTES && (gate !== transcript_checked || (idle && pending))) {
+      const run = require('child_process').spawnSync(
+        process.execPath,
+        [exportScript, transcriptPath, '--pieces',
+         '--from', String(transcript_offset), '--block', String(transcript_block),
+         '--full', ...(idle ? ['--flush-tail'] : [])],
+        // maxBuffer defaults to 1 MiB; a piece is small, but a backlog on the
+        // first run of a long session is not, and ENOBUFS fails silently.
+        { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+      );
+      if (run.status === 0 && (run.stdout || '').trim()) {
+        transcript.push({ at: nowIso, content: run.stdout });
+        const to = Number((String(run.stderr || '').match(/to: (\d+)/) || [])[1]);
+        const bk = Number((String(run.stderr || '').match(/blocks: \d+ -> (\d+)/) || [])[1]);
+        if (Number.isFinite(to)) transcript_offset = to;
+        if (Number.isFinite(bk)) transcript_block  = bk;
       }
+      transcript_checked = gate;
     }
-  } catch(e) { /* keep the previous document — never drop it on a transient error */ }
+  } catch(e) { /* keep what is already stored — never drop it on a transient error */ }
 }
 
 // Payload display_name is authoritative for the current exchange; a slug is
@@ -264,7 +288,8 @@ const nameChanged    = !!effectiveName && effectiveName !== sess.session_name;
 const modelChanged   = sess.model !== displayModel;
 const profileChanged = profile !== null && sess.profile !== profile;
 
-sess._state = { total_in, total_out, last_ctx: used_pct > 0 ? used_pct : last_ctx, custom_title, title_scan_offset, real_model, transcript_src };
+sess._state = { total_in, total_out, last_ctx: used_pct > 0 ? used_pct : last_ctx, custom_title, title_scan_offset, real_model,
+                transcript_offset, transcript_block, transcript_checked };
 if (profile !== null) sess.profile = profile;
 sess.model = displayModel;
 // Periodic status line refreshes are not activity: only touch last_activity_at on real changes.
@@ -283,8 +308,8 @@ data.sessions[sessionId] = {
   _state: sess._state,
   log: sess.log,
   // Last, so a session written by an older version differs only by this suffix.
-  // Omitted (not null) when there is no transcript, like a per-entry `model`.
-  ...(transcript_md ? { transcript_md } : {}),
+  // Omitted (not empty) when there is no transcript, like a per-entry `model`.
+  ...(transcript.length ? { transcript } : {}),
 };
 
 const outLog = JSON.stringify(data, null, 2);
@@ -313,12 +338,15 @@ const ctx_int       = Math.round(display_ctx);
 const ctx_color     = display_ctx >= 80 ? '31' : display_ctx >= 60 ? '33' : '32';
 const ctx_suffix    = ctx_was_stale ? '~' : '%';
 
-process.stdout.write([displayModel, ctx_int, ctx_color, ctx_suffix, tok_k].join('\t'));
+// Two fields past the status line's five: the background transcript upload needs
+// the session and its transcript path, and re-deriving them in bash would mean a
+// second Node process on every call.
+process.stdout.write([displayModel, ctx_int, ctx_color, ctx_suffix, tok_k, sessionId, transcriptPath ?? ''].join('\t'));
 JSEOF
 )
 [ -n "$_lock_acquired" ] && rmdir "$LOG_LOCK" 2>/dev/null
 
-IFS=$'\t' read -r model ctx_int ctx_color ctx_suffix tok_k <<< "$result"
+IFS=$'\t' read -r model ctx_int ctx_color ctx_suffix tok_k sess_id transcript_path <<< "$result"
 [ -z "$model" ] && { model="Unknown"; ctx_int=0; ctx_color=32; ctx_suffix="%"; tok_k="0"; }
 
 # --- Background backup (if configured) ---
@@ -358,7 +386,7 @@ if [ -n "$API_URL" ] && [ -n "$API_KEY" ]; then
     mkdir "$_APILOCK" 2>/dev/null || exit 0
     _CURSOR_FILE="$SCRIPT_DIR/.claude-usage-stats-api-cursor"
     _DELTA_FILE="$SCRIPT_DIR/.claude-usage-stats-api-delta.json"
-    # Strips transcript_md on the way out — see scripts/lib/build-api-delta.mjs.
+    # Strips `transcript` on the way out — see scripts/lib/build-api-delta.mjs.
     node "$HOOK_DIR/lib/build-api-delta.mjs" "$LOG_FILE" "$_CURSOR_FILE" "$_DELTA_FILE"
     curl -s --fail-with-body \
       -X POST "$API_URL/api/ingest" \
@@ -367,6 +395,30 @@ if [ -n "$API_URL" ] && [ -n "$API_KEY" ]; then
       --data-binary @"$_DELTA_FILE" \
       >/dev/null 2>&1 && date -u +%Y-%m-%dT%H:%M:%SZ > "$_CURSOR_FILE"
     rm -f "$_DELTA_FILE"
+
+    # Transcript pieces travel on their own endpoint and their own cursor. The
+    # session delta is posted on every call; a piece exists only when an exchange
+    # produced new blocks, and it is orders of magnitude larger — so it cannot
+    # ride the delta, which is capped by the 4.5 MB body limit.
+    if [ -n "$sess_id" ]; then
+      _TCURSOR="$SCRIPT_DIR/.claude-usage-stats-transcript-cursor"
+      _TPAYLOAD="$SCRIPT_DIR/.claude-usage-stats-transcript-payload.json"
+      rm -f "$_TPAYLOAD" "$_TCURSOR.next"
+      node "$HOOK_DIR/lib/build-transcript-upload.mjs" \
+        "$LOG_FILE" "$sess_id" "$_TCURSOR" "$_TPAYLOAD" 2>/dev/null
+      if [ -f "$_TPAYLOAD" ]; then
+        # The cursor advances only on success, exactly like the delta cursor: a
+        # failed piece is rebuilt and re-sent, not skipped.
+        curl -s --fail-with-body \
+          -X POST "$API_URL/api/transcript" \
+          -H "Authorization: Bearer $API_KEY" \
+          -H "Content-Type: application/json" \
+          --data-binary @"$_TPAYLOAD" \
+          >/dev/null 2>&1 && mv -f "$_TCURSOR.next" "$_TCURSOR"
+      fi
+      rm -f "$_TPAYLOAD" "$_TCURSOR.next"
+    fi
+
     rmdir "$_APILOCK" 2>/dev/null
   ) &
 fi

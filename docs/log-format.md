@@ -29,10 +29,14 @@ The log is stored as `~/.claude/claude-usage-stats/sessions.json` (or inside you
     "real_model": "nvidia/nemotron-3.5-lightning:free",
     "custom_title": "Feature implementation",
     "title_scan_offset": 2131364,
-    "transcript_src": "2131364:1765480123456"
+    "transcript_offset": 2131364,
+    "transcript_block": 163,
+    "transcript_checked": "2131364:1765480123456"
   },
   "log": [ ... ],
-  "transcript_md": "# Transcrição — Feature implementation\n\n| | |\n..."
+  "transcript": [
+    { "at": "2026-10-05T10:00:00.000Z", "content": "### 1 · 10:00:00 · Humano\n\nImplement the export feature.\n" }
+  ]
 }
 ```
 
@@ -51,40 +55,53 @@ The log is stored as `~/.claude/claude-usage-stats/sessions.json` (or inside you
 | `_state.real_model` | Internal: last seen model slug from the transcript (e.g. `"nvidia/nemotron-3.5-lightning:free"`). Used by the script to resolve the commercial name on subsequent calls. Do not rely on this field. |
 | `_state.custom_title` | Internal: last session title seen in the transcript. Do not rely on this field. |
 | `_state.title_scan_offset` | Internal: **byte** offset of the incremental transcript scan. Do not rely on this field. |
-| `_state.transcript_src` | Internal: change gate for `transcript_md`, as `"<size>:<mtimeMs>"` of the transcript when it was last rendered. Do not rely on this field. |
-| `transcript_md` | The session's full transcript, rendered to Markdown. See below. |
+| `_state.transcript_offset` | Internal: **byte** offset of the transcript file already turned into pieces. Do not rely on this field. |
+| `_state.transcript_block` | Internal: block number the last piece reached, so numbering continues across pieces. Do not rely on this field. |
+| `_state.transcript_checked` | Internal: `"<size>:<mtimeMs>"` of the transcript file at the last attempt, so an unchanged file is not re-read. Do not rely on this field. |
+| `transcript` | The session's transcript, as an append-only array of pieces. See below. |
 
 ## Session transcript
 
-`transcript_md` holds the session's full transcript, rendered to Markdown by
-`scripts/lib/export-transcript.mjs --full`. It is the context needed to resume a
-session later, kept inside the session object so it travels with the log instead
-of depending on Claude Code's own transcript files still being around.
+`transcript` holds the session's conversation as an **append-only array of pieces**,
+one per exchange, mirroring `log`. Each piece is `{ at, content }`, where `content`
+is the blocks that exchange produced, rendered to Markdown by
+`scripts/lib/export-transcript.mjs`. It is the context needed to resume a session
+later, kept inside the session object so it travels with the log instead of
+depending on Claude Code's own transcript files still being around.
 
-- **Whole document, replaced in full.** Not an append. The renderer emits a single
-  document whose header (start, end, duration, record count, models) and whose
-  skipped-record census depend on every record. The hook re-renders only when the
-  transcript file changed — `_state.transcript_src` records the `size:mtimeMs` it
-  last rendered from — and the output is deterministic, so an unchanged transcript
-  yields an identical string and the log is not rewritten.
+The pieces are the same rows the database keeps in `transcript_pieces`, so
+uploading is a copy — nothing is re-rendered for the API.
+
+- **Appended, never rewritten.** An exchange costs the size of its new blocks, not
+  the size of the conversation. `_state.transcript_offset` (a **byte** offset) and
+  `_state.transcript_block` (the block number reached) are the cursor; the block
+  numbering continues across pieces, so the pieces read as one document when
+  joined with a newline.
+- **A piece is only appended when it is complete.** The renderer holds back a
+  trailing assistant block — a response still streaming would otherwise become one
+  block now and a second one later. It is emitted once a later record closes it, or
+  once the session has been quiet for five minutes.
+- **No header, no census.** Those depend on every record and would change on each
+  append, so they are not stored. The session object already carries the metadata
+  (start, end, model, duration), and the renderer still produces the whole document
+  — header and skipped-record census included — on demand for any transcript file.
 - **No clipping.** Tool inputs and results are included in full.
-- **Nothing is invented.** Every line is read from the transcript or formatted by
-  the renderer, and the document ends with a census of the record types that were
-  deliberately omitted, so completeness is auditable.
 - **Absent when unavailable.** A session whose hook payload carried no
-  `transcript_path`, or whose transcript file no longer exists, has no
-  `transcript_md` key at all. It is also absent above 64 MB of transcript, where
-  rendering would stall the status line.
-- **Reset follows the transcript file.** After `/clear`, or a `--resume` that
-  starts a new transcript, the field is replaced by the new file's document — it
-  is not a concatenation of pre- and post-clear history.
+  `transcript_path`, or whose transcript file no longer exists, has no `transcript`
+  key at all. It is also absent above 64 MB of transcript, where rendering would
+  stall the status line.
+- **`/clear` does not reset it.** `/clear` neither creates a new session nor
+  truncates the transcript file, so the pieces keep accumulating and the array
+  holds the session's whole history. A `--resume` that lands in another project
+  directory *does* hand the hook a different file; the byte offset then rewinds and
+  the new file's blocks are appended, with the block numbering carrying on.
 - **Subagents are not captured separately.** `subagents/agent-*.jsonl` files are
   not read; the sidechain records that live inside the main transcript are.
-- **Local only.** The transcript is never sent to the API: the delta posted to
-  `/api/ingest` strips it (`scripts/lib/build-api-delta.mjs`), because a transcript
-  runs to megabytes per session and the serverless request-body limit is 4.5 MB.
-  The report shows the field in *Local file*, *URL* and *GitHub* modes, but not in
-  *Database* mode.
+- **Sent to the API on its own endpoint.** The transcript never rides the session
+  delta posted to `/api/ingest` (`scripts/lib/build-api-delta.mjs` strips it): a
+  session runs to megabytes and the serverless request-body limit is 4.5 MB.
+  Pieces go to `POST /api/transcript`, one batch per hook call, and are read back
+  with `GET /api/transcript?session_id=…`.
 
 **Warning:** this field holds the conversation, not just counters. With no
 clipping, whatever appeared in tool output — tokens, keys, file contents — is in

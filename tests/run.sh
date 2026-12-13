@@ -350,7 +350,6 @@ JSEOF
   fi
 fi
 
-# ---------------------------------------------------------------------------
 echo ""
 echo "=== REPORT UNIT TESTS (Node.js, no browser) ==="
 # ---------------------------------------------------------------------------
@@ -441,10 +440,10 @@ done <<< "$REPORT_RESULT"
 echo ""
 echo "=== TRANSCRIPT CAPTURE TESTS ==="
 # ---------------------------------------------------------------------------
-# O hook guarda a transcrição completa da sessão em `transcript_md`, renderizada
-# por scripts/lib/export-transcript.mjs. O texto é acentuado de propósito: offsets
-# em bytes e em caracteres divergem em UTF-8, e é isso que mantém a escrita
-# idempotente.
+# O hook guarda a transcrição da sessão em `transcript`, um array de peças — uma
+# por exchange — na mesma forma do `log` e da tabela `transcript_pieces`. O texto
+# é acentuado de propósito: offsets em bytes e em caracteres divergem em UTF-8, e
+# é isso que mantém a escrita idempotente.
 
 write_fixture() {
   cat > "$1/fixture.jsonl" <<'FXEOF'
@@ -470,35 +469,50 @@ process.stdout.write(JSON.stringify(p));
 " "$1" "$2" "${3:-1}"
 }
 
-get_transcript_md() {
+# As peças montadas, do jeito que o banco as junta (chr(10) entre elas).
+get_transcript() {
   node -e "
 const d = JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
 const s = d.sessions[process.argv[2]];
-process.stdout.write(s && typeof s.transcript_md === 'string' ? s.transcript_md : '');
+const t = s && Array.isArray(s.transcript) ? s.transcript : null;
+process.stdout.write(t ? t.map(p => p.content).join('\n') : '');
 " "$1/sessions.json" "$2" 2>/dev/null || true
+}
+
+get_piece_count() {
+  node -e "
+const d = JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
+const s = d.sessions[process.argv[2]];
+process.stdout.write(String(s && Array.isArray(s.transcript) ? s.transcript.length : 0));
+" "$1/sessions.json" "$2" 2>/dev/null || echo 0
 }
 
 FX_TMP=$(make_test_env)
 write_fixture "$FX_TMP"
 FX_PAYLOAD=$(transcript_payload "$FX_TMP" "fx-1")
 run_in_env "$FX_TMP" "$FX_PAYLOAD" > /dev/null
-FX_MD=$(get_transcript_md "$FX_TMP" "fx-1")
+FX_TX=$(get_transcript "$FX_TMP" "fx-1")
 
-# T-T1 — a captura acontece, com o conteúdo esperado
-if [[ "$FX_MD" == "# Transcrição — fixture de teste"* && "$FX_MD" == *"· Humano"* \
-   && "$FX_MD" == *"· Assistente"* && "$FX_MD" == *"· Resultado"* \
-   && "$FX_MD" == *"## Registros omitidos"* ]]; then
-  pass "T-T1: transcrição capturada em transcript_md, com todos os blocos"
+# T-T1 — a captura acontece, no formato de peças
+if [ "$(get_piece_count "$FX_TMP" "fx-1")" = "1" ] \
+   && [[ "$FX_TX" == *"· Humano"* && "$FX_TX" == *"· Assistente"* && "$FX_TX" == *"· Resultado"* ]]; then
+  pass "T-T1: transcrição capturada em transcript[], com todos os blocos"
 else
-  fail "T-T1: transcript_md ausente ou incompleto (${#FX_MD} bytes)"
+  fail "T-T1: transcript ausente ou incompleto (${#FX_TX} bytes)"
 fi
 
-# T-T2 — fidelidade: o campo é byte a byte a saída do exportador
-FX_EXPECTED=$(node "$REPO_ROOT/scripts/lib/export-transcript.mjs" "$FX_TMP/fixture.jsonl" --full 2>/dev/null || true)
-if [ -n "$FX_EXPECTED" ] && [ "$FX_MD" = "$FX_EXPECTED" ]; then
-  pass "T-T2: transcript_md idêntico à saída de export-transcript.mjs --full"
+# T-T2 — fidelidade: as peças montadas são o corpo do documento do exportador
+FX_EXPECTED=$(node -e "
+const { execFileSync } = require('child_process');
+const full = execFileSync(process.execPath, [process.argv[2], process.argv[1], '--full'],
+  { encoding: 'utf8', maxBuffer: 64*1024*1024 });
+const s = full.indexOf('### 1 '), e = full.lastIndexOf('\n---\n');
+process.stdout.write(full.slice(s, e));
+" "$FX_TMP/fixture.jsonl" "$REPO_ROOT/scripts/lib/export-transcript.mjs" 2>/dev/null || true)
+if [ -n "$FX_EXPECTED" ] && [ "$FX_TX" = "$FX_EXPECTED" ]; then
+  pass "T-T2: as peças montadas são idênticas ao corpo do documento do exportador"
 else
-  fail "T-T2: transcript_md difere do exportador"
+  fail "T-T2: a montagem difere do documento do exportador"
 fi
 
 # T-T3 — idempotência: chamada repetida sem novidade não reescreve o log.
@@ -513,45 +527,45 @@ else
   fail "T-T3: o log foi reescrito numa chamada sem conteúdo novo"
 fi
 
-# T-T8 — o offset aponta para o fim exato do arquivo
+# T-T8 — o offset aponta para o fim exato do arquivo, e a numeração avançou
 FX_SIZE=$(wc -c < "$FX_TMP/fixture.jsonl" | tr -d ' ')
-FX_OFFSET=$(get_state_field "$FX_TMP" "fx-1" "title_scan_offset")
-if [ "$FX_OFFSET" = "$FX_SIZE" ]; then
-  pass "T-T8: title_scan_offset é byte-acurado ($FX_OFFSET)"
+FX_OFFSET=$(get_state_field "$FX_TMP" "fx-1" "transcript_offset")
+FX_BLOCK=$(get_state_field "$FX_TMP" "fx-1" "transcript_block")
+if [ "$FX_OFFSET" = "$FX_SIZE" ] && [ "$FX_BLOCK" = "3" ]; then
+  pass "T-T8: transcript_offset byte-acurado ($FX_OFFSET) e numeração em $FX_BLOCK"
 else
-  fail "T-T8: title_scan_offset=$FX_OFFSET, esperado $FX_SIZE"
+  fail "T-T8: offset=$FX_OFFSET (esperado $FX_SIZE) bloco=$FX_BLOCK (esperado 3)"
 fi
 
-# T-T4 — crescimento: registro novo entra no documento e o cabeçalho acompanha
+# T-T4 — crescimento: registro novo vira uma peça nova
 printf '%s\n' '{"type":"user","message":{"role":"user","content":"segunda pergunta"},"timestamp":"2026-12-12T10:05:00.000Z","promptSource":"typed"}' >> "$FX_TMP/fixture.jsonl"
 run_in_env "$FX_TMP" "$FX_PAYLOAD" > /dev/null
-FX_MD2=$(get_transcript_md "$FX_TMP" "fx-1")
-if [ "$FX_MD2" != "$FX_MD" ] && [[ "$FX_MD2" == *"segunda pergunta"* ]] \
-   && [[ "$FX_MD2" == *"| Registros no JSONL | 7 |"* ]] \
-   && [[ "$FX_MD2" == *"| Fim | 2026-12-12T10:05:00.000Z |"* ]]; then
-  pass "T-T4: registro novo aparece e o cabeçalho se atualiza"
+if [ "$(get_piece_count "$FX_TMP" "fx-1")" = "2" ] \
+   && [[ "$(get_transcript "$FX_TMP" "fx-1")" == *"segunda pergunta"* ]]; then
+  pass "T-T4: exchange novo acrescenta uma peça, sem refazer as anteriores"
 else
-  fail "T-T4: o documento não cresceu como esperado"
+  fail "T-T4: peças=$(get_piece_count "$FX_TMP" "fx-1") (esperado 2)"
 fi
 
-# T-T5 — reset: transcrição substituída (outro arquivo após /clear)
+# T-T5 — arquivo encolhido (outro diretório de projeto): o offset rebobina e o
+# conteúdo novo é acrescentado, sem perder o que já estava guardado
 cat > "$FX_TMP/fixture.jsonl" <<'FXEOF'
-{"type":"user","message":{"role":"user","content":"sessao nova depois do clear"},"timestamp":"2026-12-12T11:00:00.000Z","promptSource":"typed"}
+{"type":"user","message":{"role":"user","content":"sessao retomada em outro diretorio"},"timestamp":"2026-12-12T11:00:00.000Z","promptSource":"typed"}
+{"type":"system","subtype":"turn_duration","durationMs":1,"timestamp":"2026-12-12T11:00:01.000Z"}
 FXEOF
 run_in_env "$FX_TMP" "$FX_PAYLOAD" > /dev/null
-FX_MD3=$(get_transcript_md "$FX_TMP" "fx-1")
-if [[ "$FX_MD3" == *"sessao nova depois do clear"* && "$FX_MD3" != *"primeira pergunta"* ]]; then
-  pass "T-T5: transcrição encolhida substitui o documento (reset)"
+FX_TX5=$(get_transcript "$FX_TMP" "fx-1")
+if [[ "$FX_TX5" == *"sessao retomada em outro diretorio"* && "$FX_TX5" == *"primeira pergunta"* ]]; then
+  pass "T-T5: arquivo encolhido rebobina o offset e acrescenta o conteúdo novo"
 else
-  fail "T-T5: o documento antigo sobreviveu ao reset"
+  fail "T-T5: o conteúdo novo não foi lido, ou o anterior se perdeu"
 fi
 
 # T-T6 — sem transcript_path: campo ausente e hook não quebra
 FX_TMP2=$(make_test_env)
 NO_TP_PAYLOAD=$(transcript_payload "$FX_TMP2" "fx-2" 0)
 NO_TP_OUT=$(run_in_env "$FX_TMP2" "$NO_TP_PAYLOAD" || true)
-NO_TP_MD=$(get_transcript_md "$FX_TMP2" "fx-2")
-if [ -z "$NO_TP_MD" ] && [[ "$NO_TP_OUT" == *"Model:"* ]]; then
+if [ "$(get_piece_count "$FX_TMP2" "fx-2")" = "0" ] && [[ "$NO_TP_OUT" == *"Model:"* ]]; then
   pass "T-T6: sem transcript_path o campo fica ausente e a status line sai normal"
 else
   fail "T-T6: campo presente sem transcript_path, ou hook não produziu status line"
@@ -560,11 +574,11 @@ fi
 # T-T7 — o delta da API não carrega a transcrição
 node "$REPO_ROOT/scripts/lib/build-api-delta.mjs" "$FX_TMP/sessions.json" "$FX_TMP/nao-existe" "$FX_TMP/delta.json" 2>/dev/null || true
 if [ -f "$FX_TMP/delta.json" ] \
-   && ! grep -q "transcript_md" "$FX_TMP/delta.json" \
+   && ! grep -q '"transcript"' "$FX_TMP/delta.json" \
    && grep -q "\"fx-1\"" "$FX_TMP/delta.json"; then
-  pass "T-T7: o delta da API exclui transcript_md e mantém a sessão"
+  pass "T-T7: o delta da API exclui transcript e mantém a sessão"
 else
-  fail "T-T7: o delta da API vazou transcript_md ou perdeu a sessão"
+  fail "T-T7: o delta da API vazou a transcrição ou perdeu a sessão"
 fi
 
 # ---------------------------------------------------------------------------
