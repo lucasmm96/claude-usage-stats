@@ -232,29 +232,38 @@ When you rename a session in the Claude Code UI (or use `--title`), the new name
 
 ## Session transcript
 
-Every session in the log carries `transcript_md`: the whole conversation, rendered
-to Markdown, so you can come back to a session later without depending on Claude
-Code's own transcript files still being around.
+Every session in the log carries `transcript`: the conversation, rendered to
+Markdown in pieces, so you can come back to a session later without depending on
+Claude Code's own transcript files still being around.
 
 It is produced locally by `scripts/lib/export-transcript.mjs`, with no LLM and no
-dependencies, and stored inside the session object:
+dependencies. The hook appends one piece per exchange, in the same shape as
+`log` — and the same shape the database stores, so uploading is a copy:
 
 ```bash
-# the same rendering, on demand, for any session's JSONL
+# the whole document, header and all, for any session's JSONL
 node scripts/lib/export-transcript.mjs ~/.claude/projects/<project>/<session-id>.jsonl --full
 ```
 
-- **No clipping.** Tool inputs and results are included in full, so the document
+- **Appended, not rewritten.** An exchange costs the size of its new blocks, not
+  the size of the conversation — which is what makes it affordable to keep.
+- **A piece lands only when it is complete.** A trailing assistant block is held
+  back while a response could still be growing, and emitted once a later record
+  closes it or the session has been quiet for five minutes.
+- **No clipping.** Tool inputs and results are included in full, so what you get
   is the conversation rather than a summary of it.
-- **Replaced in full, not appended.** The hook re-renders only when the
-  transcript file changed, and the output is deterministic — an unchanged
-  transcript leaves the log untouched.
 - **Absent when there is nothing to capture** (no `transcript_path` in the
   payload, a transcript that no longer exists, or one above 64 MB).
-- **Local only.** It is never sent to the API — a transcript runs to megabytes
-  per session and the serverless body limit is 4.5 MB. It appears in the report
-  when you load the log from a *file*, *URL* or *GitHub*; the *Database* source
-  does not carry it.
+- **`/clear` keeps the history.** It does not start a new session or truncate the
+  transcript, so the pieces keep accumulating.
+- **Sent to the API on its own endpoint** (`POST /api/transcript`), never on the
+  session delta — a transcript runs to megabytes per session and the serverless
+  body limit is 4.5 MB. The report reads it back per session, on demand.
+
+To read one, open a session in the report and use the **Transcript** button in
+its header: the modal shows the raw Markdown (highlighted) and the rendered
+document, with a copy button. The button only appears for sessions that have a
+transcript.
 
 **Note:** this puts the conversation itself in your log — including anything that
 appeared in tool output. The log is already private, and it is committed to your
