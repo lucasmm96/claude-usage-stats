@@ -4,3 +4,13 @@
 .env*.local
 tests/artifacts/
 tests/.cache/
+
+# Runtime state. The hook writes it beside itself when CLAUDE_USAGE_STATS_STATE_DIR
+# is unset, which is what happens when it is run by hand from a clone. In a normal
+# install the wrapper sets that variable and the state lives in
+# ~/.claude/claude-usage-stats/. See docs/log-format.md.
+sessions.json
+sessions.json.*
+models-cache.json
+models-cache.json.*
+.claude-usage-stats-*

@@ -1,6 +1,6 @@
 # Log Format
 
-The log is stored as `~/.claude/claude-usage-stats/claude-usage-stats-log.json` (or inside your backup repo if configured).
+The log is stored as `~/.claude/claude-usage-stats/sessions.json` (or inside your backup repo if configured).
 
 ## Top-level structure
 
@@ -26,9 +26,13 @@ The log is stored as `~/.claude/claude-usage-stats/claude-usage-stats-log.json` 
     "total_in": 151200,
     "total_out": 9100,
     "last_ctx": 41,
-    "real_model": "nvidia/nemotron-3.5-lightning:free"
+    "real_model": "nvidia/nemotron-3.5-lightning:free",
+    "custom_title": "Feature implementation",
+    "title_scan_offset": 2131364,
+    "transcript_src": "2131364:1765480123456"
   },
-  "log": [ ... ]
+  "log": [ ... ],
+  "transcript_md": "# Transcrição — Feature implementation\n\n| | |\n..."
 }
 ```
 
@@ -45,6 +49,47 @@ The log is stored as `~/.claude/claude-usage-stats/claude-usage-stats-log.json` 
 | `_state.total_out` | Last seen cumulative output token count (for compact detection) |
 | `_state.last_ctx` | Last non-zero context percentage (used for stale display) |
 | `_state.real_model` | Internal: last seen model slug from the transcript (e.g. `"nvidia/nemotron-3.5-lightning:free"`). Used by the script to resolve the commercial name on subsequent calls. Do not rely on this field. |
+| `_state.custom_title` | Internal: last session title seen in the transcript. Do not rely on this field. |
+| `_state.title_scan_offset` | Internal: **byte** offset of the incremental transcript scan. Do not rely on this field. |
+| `_state.transcript_src` | Internal: change gate for `transcript_md`, as `"<size>:<mtimeMs>"` of the transcript when it was last rendered. Do not rely on this field. |
+| `transcript_md` | The session's full transcript, rendered to Markdown. See below. |
+
+## Session transcript
+
+`transcript_md` holds the session's full transcript, rendered to Markdown by
+`scripts/lib/export-transcript.mjs --full`. It is the context needed to resume a
+session later, kept inside the session object so it travels with the log instead
+of depending on Claude Code's own transcript files still being around.
+
+- **Whole document, replaced in full.** Not an append. The renderer emits a single
+  document whose header (start, end, duration, record count, models) and whose
+  skipped-record census depend on every record. The hook re-renders only when the
+  transcript file changed — `_state.transcript_src` records the `size:mtimeMs` it
+  last rendered from — and the output is deterministic, so an unchanged transcript
+  yields an identical string and the log is not rewritten.
+- **No clipping.** Tool inputs and results are included in full.
+- **Nothing is invented.** Every line is read from the transcript or formatted by
+  the renderer, and the document ends with a census of the record types that were
+  deliberately omitted, so completeness is auditable.
+- **Absent when unavailable.** A session whose hook payload carried no
+  `transcript_path`, or whose transcript file no longer exists, has no
+  `transcript_md` key at all. It is also absent above 64 MB of transcript, where
+  rendering would stall the status line.
+- **Reset follows the transcript file.** After `/clear`, or a `--resume` that
+  starts a new transcript, the field is replaced by the new file's document — it
+  is not a concatenation of pre- and post-clear history.
+- **Subagents are not captured separately.** `subagents/agent-*.jsonl` files are
+  not read; the sidechain records that live inside the main transcript are.
+- **Local only.** The transcript is never sent to the API: the delta posted to
+  `/api/ingest` strips it (`scripts/lib/build-api-delta.mjs`), because a transcript
+  runs to megabytes per session and the serverless request-body limit is 4.5 MB.
+  The report shows the field in *Local file*, *URL* and *GitHub* modes, but not in
+  *Database* mode.
+
+**Warning:** this field holds the conversation, not just counters. With no
+clipping, whatever appeared in tool output — tokens, keys, file contents — is in
+the log in the clear. The log is already private and is committed to your backup
+repo if you configured one; treat it accordingly.
 
 ## Log entry: exchange
 

@@ -13,7 +13,7 @@ Claude Code calls the `statusLine.command` after every response (and every `refr
 
 The script processes this payload with an inline Node.js script (`node -`), which:
 
-1. Acquires a lock, then reads `~/.claude/claude-usage-stats/claude-usage-stats-log.json`
+1. Acquires a lock, then reads `~/.claude/claude-usage-stats/sessions.json`
 2. Finds or creates the session entry
 3. Takes the title from the live `session_name` payload, falling back to the transcript scan
 4. Detects compact events (cumulative totals decrease)
@@ -30,9 +30,14 @@ On Windows, use Git Bash or WSL to run bash scripts.
 **Step 1 — Copy the script:**
 
 ```bash
-mkdir -p ~/.claude/claude-usage-stats
+mkdir -p ~/.claude/claude-usage-stats/lib
 cp scripts/claude-usage-stats.sh ~/.claude/claude-usage-stats/
+cp scripts/lib/*.mjs ~/.claude/claude-usage-stats/lib/
 ```
+
+The two modules in `lib/` are what render the session transcript and build the API
+upload. Copy only the `.sh` and the hook still runs, but those two features are off
+— silently, since the hook degrades rather than failing.
 
 **Step 2 — Add to `~/.claude/settings.json`:**
 

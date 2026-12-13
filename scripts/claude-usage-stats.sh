@@ -14,6 +14,12 @@ PPID_FALLBACK="$PPID"
 LOG_FILE="$SCRIPT_DIR/sessions.json"
 CACHE_FILE="$SCRIPT_DIR/models-cache.json"
 
+# The helper modules ship with this script, in lib/ — not in the state dir, which
+# CLAUDE_USAGE_STATS_STATE_DIR may relocate. Empty means "capture unavailable".
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+EXPORT_SCRIPT="$HOOK_DIR/lib/export-transcript.mjs"
+[ -f "$EXPORT_SCRIPT" ] || EXPORT_SCRIPT=""
+
 # --- Serialize the log read-modify-write across concurrent hook calls ---
 # mkdir is atomic. Wait up to 3s for the lock, then proceed unlocked so the status line never hangs.
 LOG_LOCK="$LOG_FILE.lock.d"
@@ -28,9 +34,9 @@ while [ "$_i" -lt 60 ]; do
 done
 trap '[ -n "$_lock_acquired" ] && rmdir "$LOG_LOCK" 2>/dev/null' EXIT
 
-result=$(node - "$input" "$LOG_FILE" "$PPID_FALLBACK" "${CLAUDE_USAGE_PROFILE:-}" "$CACHE_FILE" 2>/dev/null << 'JSEOF'
+result=$(node - "$input" "$LOG_FILE" "$PPID_FALLBACK" "${CLAUDE_USAGE_PROFILE:-}" "$CACHE_FILE" "$EXPORT_SCRIPT" 2>/dev/null << 'JSEOF'
 const fs = require('fs');
-const [,, rawInput, logFile, ppidFallback, profileArg, cacheFilePath] = process.argv;
+const [,, rawInput, logFile, ppidFallback, profileArg, cacheFilePath, exportScript] = process.argv;
 
 let d = {};
 try { d = JSON.parse(rawInput); } catch(e) {}
@@ -53,6 +59,10 @@ const cache_write_tokens = usage.cache_creation_input_tokens ?? 0;
 const output_tokens      = usage.output_tokens               ?? 0;
 const exchange_total     = input_tokens + cache_read_tokens + cache_write_tokens + output_tokens;
 
+// Sanity ceiling for transcript capture: rendering is done inline by the status
+// line, so an absurd transcript is skipped rather than allowed to stall it.
+const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
+
 let rawLog = '';
 let data = { sessions: {} };
 try { rawLog = fs.readFileSync(logFile, 'utf8'); data = JSON.parse(rawLog); } catch(e) {}
@@ -65,7 +75,7 @@ let sess = data.sessions[sessionId] ?? {
   model,
   started_at: nowIso,
   last_activity_at: nowIso,
-  _state: { total_in: 0, total_out: 0, last_ctx: 0, custom_title: null, title_scan_offset: 0 },
+  _state: { total_in: 0, total_out: 0, last_ctx: 0, custom_title: null, title_scan_offset: 0, transcript_src: null },
   log: []
 };
 
@@ -125,14 +135,48 @@ if (transcriptPath) {
       const lastLine     = lines[lastIdx] ?? '';
       const lastLineDone = lastLine.trim() !== '' && scanLine(lastLine);
 
-      const lastNl = text.lastIndexOf('\n');
+      // Byte offsets, not UTF-16 string indices: readFrom and fileSize are byte
+      // positions, and for non-ASCII text (this log is full of Portuguese) the
+      // two diverge — the old string-length form let the offset drift, forcing
+      // several extra whole-log rewrites per session before it settled. 0x0A
+      // never occurs inside a multi-byte UTF-8 sequence, so a byte index into
+      // the buffer is exact.
+      const prevOffset = title_scan_offset;
+      const lastNlByte = buf.lastIndexOf(0x0A);
       title_scan_offset = readFrom + (
-        lastLineDone ? text.length
-        : lastNl >= 0 ? lastNl + 1
-        : 0
+        lastLineDone ? buf.length
+        : lastNlByte >= 0 ? lastNlByte + 1
+        : prevOffset - readFrom // nothing consumable yet: keep the previous offset
       );
     }
   } catch(e) {}
+}
+
+// --- Full session transcript, rendered to Markdown (no clipping) ---
+// Regenerated whole whenever the transcript file changed, rather than appended
+// block by block: the renderer emits one document whose header stats and
+// skipped-record census depend on every record, and it buffers assistant
+// records until a record of another type arrives. Rendering is deterministic,
+// so an unchanged transcript yields an identical string and the write below is
+// still skipped — the streaming-artifact dedup invariant survives.
+let transcript_md  = sess.transcript_md ?? null;
+let transcript_src = st.transcript_src ?? null; // change gate: "<size>:<mtimeMs>"
+if (transcriptPath && exportScript) {
+  try {
+    const ts   = fs.statSync(transcriptPath);
+    const gate = ts.size + ':' + Math.round(ts.mtimeMs);
+    if (gate !== transcript_src || !transcript_md) {
+      if (ts.size <= MAX_TRANSCRIPT_BYTES) {
+        transcript_md = require('child_process').execFileSync(
+          process.execPath, [exportScript, transcriptPath, '--full'],
+          // maxBuffer defaults to 1 MiB; a real transcript renders well past that,
+          // and ENOBUFS would silently disable capture for the largest sessions.
+          { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+        );
+        transcript_src = gate;
+      }
+    }
+  } catch(e) { /* keep the previous document — never drop it on a transient error */ }
 }
 
 // Payload display_name is authoritative for the current exchange; a slug is
@@ -220,7 +264,7 @@ const nameChanged    = !!effectiveName && effectiveName !== sess.session_name;
 const modelChanged   = sess.model !== displayModel;
 const profileChanged = profile !== null && sess.profile !== profile;
 
-sess._state = { total_in, total_out, last_ctx: used_pct > 0 ? used_pct : last_ctx, custom_title, title_scan_offset, real_model };
+sess._state = { total_in, total_out, last_ctx: used_pct > 0 ? used_pct : last_ctx, custom_title, title_scan_offset, real_model, transcript_src };
 if (profile !== null) sess.profile = profile;
 sess.model = displayModel;
 // Periodic status line refreshes are not activity: only touch last_activity_at on real changes.
@@ -238,6 +282,9 @@ data.sessions[sessionId] = {
   last_activity_at: sess.last_activity_at,
   _state: sess._state,
   log: sess.log,
+  // Last, so a session written by an older version differs only by this suffix.
+  // Omitted (not null) when there is no transcript, like a per-entry `model`.
+  ...(transcript_md ? { transcript_md } : {}),
 };
 
 const outLog = JSON.stringify(data, null, 2);
@@ -311,20 +358,8 @@ if [ -n "$API_URL" ] && [ -n "$API_KEY" ]; then
     mkdir "$_APILOCK" 2>/dev/null || exit 0
     _CURSOR_FILE="$SCRIPT_DIR/.claude-usage-stats-api-cursor"
     _DELTA_FILE="$SCRIPT_DIR/.claude-usage-stats-api-delta.json"
-    node -e "
-const fs = require('fs');
-const [logFile, cursorFile, deltaFile] = process.argv.slice(1);
-const data = JSON.parse(fs.readFileSync(logFile, 'utf8'));
-let cursor = '';
-try { cursor = fs.readFileSync(cursorFile, 'utf8').trim(); } catch(e) {}
-const sevenDaysAgo = new Date(Date.now() - 7*24*3600*1000).toISOString();
-const cutoff = (!cursor || cursor < sevenDaysAgo) ? sevenDaysAgo : cursor;
-const out = {};
-for (const [id, sess] of Object.entries(data.sessions || {})) {
-  if (!sess.last_activity_at || sess.last_activity_at >= cutoff) out[id] = sess;
-}
-fs.writeFileSync(deltaFile, JSON.stringify({ sessions: out }));
-" "$LOG_FILE" "$_CURSOR_FILE" "$_DELTA_FILE"
+    # Strips transcript_md on the way out — see scripts/lib/build-api-delta.mjs.
+    node "$HOOK_DIR/lib/build-api-delta.mjs" "$LOG_FILE" "$_CURSOR_FILE" "$_DELTA_FILE"
     curl -s --fail-with-body \
       -X POST "$API_URL/api/ingest" \
       -H "Authorization: Bearer $API_KEY" \

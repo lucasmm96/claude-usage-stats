@@ -64,4 +64,4 @@ If you want to host the report on GitHub Pages and load data from your private r
 - The script does not push on every response — only commits. Pushes are throttled to once per `BACKUP_PUSH_INTERVAL` seconds. The report reads the pushed file, so its freshness is bounded by this interval.
 - If a push fails (no internet, auth issue), it is silently retried next time the interval elapses.
 - The `.last_push` file inside the repo tracks the last push timestamp.
-- If `BACKUP_REPO` is set but the directory does not contain a `.git` folder, the script falls back to `~/.claude/claude-usage-stats/claude-usage-stats-log.json` silently.
+- If `BACKUP_REPO` is set but the directory does not contain a `.git` folder, the script falls back to `~/.claude/claude-usage-stats/sessions.json` silently.

@@ -5,8 +5,8 @@
 // (~/.claude/projects/<dir>/<session_id>.jsonl) by exact token-usage equality
 // (input/cache_read/cache_write/output) plus a timestamp window.
 //
-// Phase 1 — local log file (scripts/claude-usage-stats-log.json lives in the
-//   installed script dir, ~/.claude/claude-usage-stats/ by default).
+// Phase 1 — local log file (`sessions.json` in the state dir,
+//   ~/.claude/claude-usage-stats/ by default).
 // Phase 2 — re-POST the affected sessions to /api/ingest (the DB is a derived
 //   upsert copy; the ingest conflict path updates `model` only, so re-sending
 //   the corrected sessions propagates the fix idempotently).
@@ -35,7 +35,7 @@ const noPost = args.has('--no-post');
 const HOME = homedir();
 const LOG_FILE = (() => {
   const i = process.argv.indexOf('--log');
-  return i > -1 ? process.argv[i + 1] : join(HOME, '.claude', 'claude-usage-stats', 'claude-usage-stats-log.json');
+  return i > -1 ? process.argv[i + 1] : join(HOME, '.claude', 'claude-usage-stats', 'sessions.json');
 })();
 const PROJECTS_DIR = (() => {
   const i = process.argv.indexOf('--projects');
@@ -224,7 +224,12 @@ if (noPost) { console.log('Skipped DB sync (--no-post).'); process.exit(0); }
 
 // ---- phase 2: POST affected sessions ----
 if (!API_KEY) { console.error('API_KEY env var required for DB sync. Re-run with --no-post to skip.'); process.exit(1); }
-const sessions = Object.fromEntries([...affectedSessions].map(id => [id, data.sessions[id]]));
+// transcript_md is local-only: it runs to megabytes per session and the serverless
+// request-body limit is 4.5 MB. Same strip as scripts/lib/build-api-delta.mjs.
+const sessions = Object.fromEntries([...affectedSessions].map(id => {
+  const { transcript_md, ...rest } = data.sessions[id];
+  return [id, rest];
+}));
 console.log(`POSTing ${Object.keys(sessions).length} sessions to ${API_URL}/api/ingest ...`);
 const res = await fetch(`${API_URL}/api/ingest`, {
   method: 'POST',

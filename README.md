@@ -30,9 +30,11 @@ Model: Sonnet 4.6 | Context: 42% | Tokens: 1.2M
 ### Step 1 — Download the script
 
 ```bash
-mkdir -p ~/.claude/claude-usage-stats
-curl -fsSL https://raw.githubusercontent.com/lucasmm96/claude-usage-stats/master/scripts/claude-usage-stats.sh \
-  -o ~/.claude/claude-usage-stats/claude-usage-stats.sh
+BASE=https://raw.githubusercontent.com/lucasmm96/claude-usage-stats/master
+mkdir -p ~/.claude/claude-usage-stats/lib
+curl -fsSL "$BASE/scripts/claude-usage-stats.sh"        -o ~/.claude/claude-usage-stats/claude-usage-stats.sh
+curl -fsSL "$BASE/scripts/lib/export-transcript.mjs"   -o ~/.claude/claude-usage-stats/lib/export-transcript.mjs
+curl -fsSL "$BASE/scripts/lib/build-api-delta.mjs"     -o ~/.claude/claude-usage-stats/lib/build-api-delta.mjs
 chmod +x ~/.claude/claude-usage-stats/claude-usage-stats.sh
 ```
 
@@ -40,10 +42,15 @@ Or clone the repo and copy manually:
 
 ```bash
 git clone https://github.com/lucasmm96/claude-usage-stats.git
-mkdir -p ~/.claude/claude-usage-stats
+mkdir -p ~/.claude/claude-usage-stats/lib
 cp claude-usage-stats/scripts/claude-usage-stats.sh ~/.claude/claude-usage-stats/
+cp claude-usage-stats/scripts/lib/*.mjs ~/.claude/claude-usage-stats/lib/
 chmod +x ~/.claude/claude-usage-stats/claude-usage-stats.sh
 ```
+
+The hook resolves those two modules from `lib/`, next to itself. Copy only the `.sh`
+and it still runs — but session transcripts and the API upload are off, silently,
+because the hook degrades instead of failing.
 
 ### Step 2 — Register the hook in Claude Code settings
 
@@ -73,7 +80,7 @@ Start a Claude Code session and send any message. After the first response, you 
 Model: Sonnet 4.6 | Context: 42% | Tokens: 109.0k
 ```
 
-The log file is created automatically at `~/.claude/claude-usage-stats/claude-usage-stats-log.json`.
+The log file is created automatically at `~/.claude/claude-usage-stats/sessions.json`.
 
 ---
 
@@ -87,7 +94,7 @@ Or download/clone this repo and open `report/index.html` directly in any browser
 
 ### Option A — Load a local file
 
-Click **Load file** and select your `~/.claude/claude-usage-stats/claude-usage-stats-log.json`.
+Click **Load file** and select your `~/.claude/claude-usage-stats/sessions.json`.
 
 ### Option B — Load from a URL
 
@@ -161,7 +168,7 @@ The script can upload your log to a PostgreSQL database after each response via 
 
 ```
 claude-usage-stats.sh
-  ├── writes ~/.claude/claude-usage-stats/claude-usage-stats-log.json  (always, primary)
+  ├── writes ~/.claude/claude-usage-stats/sessions.json  (always, primary)
   ├── git commit+push to backup repo             (if BACKUP_REPO configured)
   └── curl POST /api/ingest                      (if API_URL configured, background)
 
@@ -220,6 +227,40 @@ credentials — no credentials go in any config file.
 ## Session renaming
 
 When you rename a session in the Claude Code UI (or use `--title`), the new name arrives in the status line payload on the next hook call. With `refreshInterval` configured, that happens within seconds even without a new response; the transcript scan remains as fallback.
+
+---
+
+## Session transcript
+
+Every session in the log carries `transcript_md`: the whole conversation, rendered
+to Markdown, so you can come back to a session later without depending on Claude
+Code's own transcript files still being around.
+
+It is produced locally by `scripts/lib/export-transcript.mjs`, with no LLM and no
+dependencies, and stored inside the session object:
+
+```bash
+# the same rendering, on demand, for any session's JSONL
+node scripts/lib/export-transcript.mjs ~/.claude/projects/<project>/<session-id>.jsonl --full
+```
+
+- **No clipping.** Tool inputs and results are included in full, so the document
+  is the conversation rather than a summary of it.
+- **Replaced in full, not appended.** The hook re-renders only when the
+  transcript file changed, and the output is deterministic — an unchanged
+  transcript leaves the log untouched.
+- **Absent when there is nothing to capture** (no `transcript_path` in the
+  payload, a transcript that no longer exists, or one above 64 MB).
+- **Local only.** It is never sent to the API — a transcript runs to megabytes
+  per session and the serverless body limit is 4.5 MB. It appears in the report
+  when you load the log from a *file*, *URL* or *GitHub*; the *Database* source
+  does not carry it.
+
+**Note:** this puts the conversation itself in your log — including anything that
+appeared in tool output. The log is already private, and it is committed to your
+backup repo if you configured `BACKUP_REPO`. Treat it accordingly. A transcript
+is roughly 10–20% the size of the raw JSONL it comes from; a long session adds a
+couple of megabytes.
 
 ---
 

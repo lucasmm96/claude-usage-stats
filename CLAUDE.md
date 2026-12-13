@@ -4,11 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-A Claude Code status line hook that persists token usage and context window data across sessions. Users install `scripts/claude-usage-stats.sh` into `~/.claude/claude-usage-stats/` and register it in `~/.claude/settings.json`. The report is a zero-dependency SPA that renders the log with cost estimates. There is no build step. `tests/run.sh` covers the hook, API, and report helpers; design checks live in `tests/design-check.mjs`. The optional `api/` directory holds Vercel serverless functions (not required for local use).
+A Claude Code status line hook that persists token usage and context window data across sessions. Users install `scripts/claude-usage-stats.sh` plus its `scripts/lib/` modules into `~/.claude/claude-usage-stats/` and register the hook in `~/.claude/settings.json`. The report is a zero-dependency SPA that renders the log with cost estimates. There is no build step. `tests/run.sh` covers the hook, API, and report helpers; design checks live in `tests/design-check.mjs`. The optional `api/` directory holds Vercel serverless functions (not required for local use).
 
 ## Files
 
 - **`scripts/claude-usage-stats.sh`** — the status line hook. A bash script with an embedded `node -` one-liner (no npm deps). Claude Code calls it after every response, piping a JSON payload to stdin.
+- **`scripts/lib/export-transcript.mjs`** — renders a session's JSONL transcript to Markdown (`--full` means no clipping). The hook calls it to fill `session.transcript_md`; it is also usable standalone. No dependency beyond `fs`.
+- **`scripts/lib/build-api-delta.mjs`** — builds the 7-day session delta the hook POSTs to `/api/ingest`, stripping the local-only `transcript_md`.
 - **`report/index.html`** — the SPA entry; loads `report/js/*` in order (see script tags — order matters).
 - **`report/js/config.js`** — localStorage keys and globals (`globalData`, `activeModels`, …).
 - **`report/js/pricing.js`** — pricing storage (schema v2), modal logic, cost calculation, source icons.
@@ -31,11 +33,12 @@ A Claude Code status line hook that persists token usage and context window data
 
 1. Bash reads the full stdin payload into `$input`
 2. Passes it to an inline `node -` script via heredoc (`JSEOF`)
-3. Node.js parses the JSON, reads `~/.claude/claude-usage-stats/claude-usage-stats-log.json`, finds/creates the session by `session_id`, then:
+3. Node.js parses the JSON, reads `~/.claude/claude-usage-stats/sessions.json`, finds/creates the session by `session_id`, then:
    - Detects compact events: `(total_in + total_out)` decreasing vs previous
    - Deduplicates streaming artifacts: identical token values on consecutive calls
    - Prefers the live `session_name` from the payload; falls back to scanning new bytes of the JSONL transcript (from `title_scan_offset`) for `custom-title` events
    - Resolves the model slug (`_state.real_model`) to a commercial display name via `models-cache.json` or `heuristicName`
+   - Renders the full session transcript to Markdown into `session.transcript_md`, but only when the transcript file changed — `_state.transcript_src` holds the `size:mtimeMs` last rendered
    - Serializes concurrent hook runs with an `mkdir` lock (stale after 10s), writes via temp file + atomic rename, and skips the write when nothing changed
    - Outputs a tab-separated string: `model\tctx_int\tctx_color\tctx_suffix\ttok_k`
 4. Bash reads those five fields and formats the final colored status line string
@@ -47,7 +50,10 @@ A Claude Code status line hook that persists token usage and context window data
 - `total_in` / `total_out` — last cumulative totals, used for compact detection
 - `last_ctx` — last non-zero context %, shown with `~` suffix when current reading is 0
 - `real_model` — last seen model slug (e.g. `"nvidia/nemotron-3.5-lightning:free"`); the report uses it to resolve Portkey prices
-- `custom_title` / `title_scan_offset` — incremental JSONL scan position for session renames
+- `custom_title` / `title_scan_offset` — incremental JSONL scan position for session renames (`title_scan_offset` is a **byte** offset)
+- `transcript_src` — change gate for `transcript_md`: the `size:mtimeMs` of the transcript when it was last rendered
+
+`session.transcript_md` (session level, not `_state`) holds the rendered transcript. It must be listed in the session-object rebuild literal, or it is dropped on the next call.
 
 ### Pricing pipeline (report)
 
@@ -127,4 +133,8 @@ These checks are advisory and never block commit or merge. Exceptions belong in
 - **Pricing schema versioned** — `getPricingData()` migrates old blobs to version 2 in place, one-time.
 - **One global `MAX_HISTORY`** — declared once in `portkey.js`; classic `<script>` tags share the global lexical environment, so redeclaring it in `pricing.js` throws a SyntaxError and kills both scripts. Never redeclare top-level `const`/`let` that another report script declares.
 - **`normKey` lives in `pricing.js`** (Helpers section) but is used by `utils.js:findPrice` and `portkey.js:lookupModelPricing`. Keep it global.
+- **`transcript_md` never reaches the API** — it runs to megabytes per session and the serverless body limit is 4.5 MB, so a POST carrying it fails silently and the hook's cursor never advances. Two places strip it: `scripts/lib/build-api-delta.mjs` and `report/js/backfill-routed-models.mjs`.
+- **`transcript_md` is byte-identical to `scripts/lib/export-transcript.mjs --full`** — the hook renders the whole document rather than appending, so header stats and the skipped-record census stay correct, and an unchanged transcript yields an identical string (keeping the skip-the-write guard intact). `tests/run.sh` pins this.
+- **`scripts/` is code only; state never lives there in a normal install** — the hook resolves its state dir from `CLAUDE_USAGE_STATS_STATE_DIR`, falling back to its own folder. Run by hand from a clone (no variable set) it therefore writes `sessions.json` and friends next to itself; those names are in `.gitignore`. The wrapper the dotfiles installer generates always sets the variable, so an installed hook writes to `~/.claude/claude-usage-stats/`.
+- **The `.sh` stays at `scripts/claude-usage-stats.sh`** — `dotfiles/install.sh` hard-codes that path in three places (clone detection, the `CLAUDE_USAGE_STATS_STATE_DIR` support guard, and the wrapper's `exec`), and the README publishes it as the install URL. Moving it breaks existing installs; the helper modules live in `scripts/lib/` and are resolved from `HOOK_DIR`, so they move with it.
 - **Design contract first** — visual report changes follow `docs/design.md`; the Apple skill is pinned and must not be edited.

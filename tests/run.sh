@@ -27,6 +27,12 @@ make_test_env() {
   # Convert backslashes to forward slashes (Windows: Node.js accepts both; avoids JSON escaping issues)
   tmp="${tmp//\\//}"
   cp "$SCRIPT" "$tmp/claude-usage-stats.sh"
+  # The hook resolves its helper modules from <script dir>/lib, so the copies
+  # must keep that shape. Without them the transcript capture and the API delta
+  # are skipped in silence and the tests would pass vacuously.
+  mkdir -p "$tmp/lib"
+  cp "$REPO_ROOT/scripts/lib/export-transcript.mjs" "$tmp/lib/" 2>/dev/null || true
+  cp "$REPO_ROOT/scripts/lib/build-api-delta.mjs" "$tmp/lib/" 2>/dev/null || true
   echo "$tmp"
 }
 
@@ -40,7 +46,7 @@ get_sess_model() {
   node -e "
 const d = JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
 process.stdout.write(d.sessions[process.argv[2]]?.model || '');
-" "$tmp/claude-usage-stats-log.json" "$sid" 2>/dev/null || echo ""
+" "$tmp/sessions.json" "$sid" 2>/dev/null || echo ""
 }
 
 get_entry_model() {
@@ -49,7 +55,7 @@ get_entry_model() {
 const d = JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
 const log = (d.sessions[process.argv[2]]?.log || []).filter(e => !e.event);
 process.stdout.write(log[Number(process.argv[3])]?.model || '');
-" "$tmp/claude-usage-stats.json" "$sid" "$idx" 2>/dev/null || echo ""
+" "$tmp/sessions.json" "$sid" "$idx" 2>/dev/null || echo ""
 }
 
 get_state_field() {
@@ -58,7 +64,7 @@ get_state_field() {
 const d = JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
 const v = d.sessions[process.argv[2]]?._state?.[process.argv[3]];
 process.stdout.write(v != null ? String(v) : '');
-" "$tmp/claude-usage-stats.json" "$sid" "$field" 2>/dev/null || echo ""
+" "$tmp/sessions.json" "$sid" "$field" 2>/dev/null || echo ""
 }
 
 # ---------------------------------------------------------------------------
@@ -103,14 +109,17 @@ else
 fi
 rm -rf "$TMP"
 
-# T3: no transcript_path — fallback to display_name, no entry.model
+# T3: no transcript_path — display_name is preserved, on the session and the entry.
+# The entry keeps the payload display_name when no routed slug was scanned
+# ("Direct models keep their payload display_name so entry names stay stable" —
+# 93d8ca4); that fallback predates the routed-model work.
 TMP=$(make_test_env)
 PAYLOAD='{"session_id":"t3","model":{"display_name":"Sonnet 4.6"},"context_window":{"used_percentage":10,"total_input_tokens":5000,"total_output_tokens":500,"current_usage":{"input_tokens":5,"cache_read_input_tokens":4000,"cache_creation_input_tokens":100,"output_tokens":200}}}'
 OUT=$(run_in_env "$TMP" "$PAYLOAD")
 SM=$(get_sess_model "$TMP" "t3")
 EM=$(get_entry_model "$TMP" "t3" "0")
-if echo "$OUT" | grep -q 'Sonnet 4.6' && [ "$SM" = "Sonnet 4.6" ] && [ -z "$EM" ]; then
-  pass "T3: no transcript — display_name preserved, no entry.model"
+if echo "$OUT" | grep -q 'Sonnet 4.6' && [ "$SM" = "Sonnet 4.6" ] && [ "$EM" = "Sonnet 4.6" ]; then
+  pass "T3: no transcript — display_name preserved on session and entry"
 else
   fail "T3: OUT='$OUT' sess.model='$SM' entry.model='$EM'"
 fi
@@ -427,6 +436,136 @@ while IFS= read -r line; do
     T*:FAIL*) fail "$line" ;;
   esac
 done <<< "$REPORT_RESULT"
+
+# ---------------------------------------------------------------------------
+echo ""
+echo "=== TRANSCRIPT CAPTURE TESTS ==="
+# ---------------------------------------------------------------------------
+# O hook guarda a transcrição completa da sessão em `transcript_md`, renderizada
+# por scripts/lib/export-transcript.mjs. O texto é acentuado de propósito: offsets
+# em bytes e em caracteres divergem em UTF-8, e é isso que mantém a escrita
+# idempotente.
+
+write_fixture() {
+  cat > "$1/fixture.jsonl" <<'FXEOF'
+{"type":"custom-title","customTitle":"fixture de teste"}
+{"type":"user","message":{"role":"user","content":"primeira pergunta — ação e coração"},"timestamp":"2026-12-12T10:00:00.000Z","promptSource":"typed","cwd":"/tmp/proj","gitBranch":"main","sessionId":"fx-1"}
+{"type":"assistant","message":{"role":"assistant","model":"claude-sonnet-5-5","content":[{"type":"text","text":"primeira resposta"}]},"timestamp":"2026-12-12T10:00:05.000Z"}
+{"type":"assistant","message":{"role":"assistant","model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/tmp/a.txt"}}]},"timestamp":"2026-12-12T10:00:06.000Z"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"conteudo do arquivo"}]},"timestamp":"2026-12-12T10:00:07.000Z"}
+{"type":"system","subtype":"turn_duration","durationMs":1234,"timestamp":"2026-12-12T10:00:08.000Z"}
+FXEOF
+  return 0
+}
+
+# Builds a hook payload; pass 0 as the third argument to omit transcript_path.
+transcript_payload() {
+  node -e "
+const [dir, sid, withPath] = process.argv.slice(1);
+const p = { session_id: sid, session_name: 'fx', model: { display_name: 'Test' },
+  context_window: { used_percentage: 10, total_input_tokens: 100, total_output_tokens: 5,
+    current_usage: { input_tokens: 1, cache_read_input_tokens: 2, cache_creation_input_tokens: 3, output_tokens: 4 } } };
+if (withPath === '1') p.transcript_path = dir + '/fixture.jsonl';
+process.stdout.write(JSON.stringify(p));
+" "$1" "$2" "${3:-1}"
+}
+
+get_transcript_md() {
+  node -e "
+const d = JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
+const s = d.sessions[process.argv[2]];
+process.stdout.write(s && typeof s.transcript_md === 'string' ? s.transcript_md : '');
+" "$1/sessions.json" "$2" 2>/dev/null || true
+}
+
+FX_TMP=$(make_test_env)
+write_fixture "$FX_TMP"
+FX_PAYLOAD=$(transcript_payload "$FX_TMP" "fx-1")
+run_in_env "$FX_TMP" "$FX_PAYLOAD" > /dev/null
+FX_MD=$(get_transcript_md "$FX_TMP" "fx-1")
+
+# T-T1 — a captura acontece, com o conteúdo esperado
+if [[ "$FX_MD" == "# Transcrição — fixture de teste"* && "$FX_MD" == *"· Humano"* \
+   && "$FX_MD" == *"· Assistente"* && "$FX_MD" == *"· Resultado"* \
+   && "$FX_MD" == *"## Registros omitidos"* ]]; then
+  pass "T-T1: transcrição capturada em transcript_md, com todos os blocos"
+else
+  fail "T-T1: transcript_md ausente ou incompleto (${#FX_MD} bytes)"
+fi
+
+# T-T2 — fidelidade: o campo é byte a byte a saída do exportador
+FX_EXPECTED=$(node "$REPO_ROOT/scripts/lib/export-transcript.mjs" "$FX_TMP/fixture.jsonl" --full 2>/dev/null || true)
+if [ -n "$FX_EXPECTED" ] && [ "$FX_MD" = "$FX_EXPECTED" ]; then
+  pass "T-T2: transcript_md idêntico à saída de export-transcript.mjs --full"
+else
+  fail "T-T2: transcript_md difere do exportador"
+fi
+
+# T-T3 — idempotência: chamada repetida sem novidade não reescreve o log.
+# Também é o teste do offset em bytes: com o cálculo antigo (comprimento de
+# string UTF-16) o offset derrapava e o arquivo era reescrito por várias chamadas.
+FX_BEFORE=$(md5sum "$FX_TMP/sessions.json" | cut -d' ' -f1)
+run_in_env "$FX_TMP" "$FX_PAYLOAD" > /dev/null
+FX_AFTER=$(md5sum "$FX_TMP/sessions.json" | cut -d' ' -f1)
+if [ "$FX_BEFORE" = "$FX_AFTER" ]; then
+  pass "T-T3: chamada repetida não reescreve o log (offset estável em bytes)"
+else
+  fail "T-T3: o log foi reescrito numa chamada sem conteúdo novo"
+fi
+
+# T-T8 — o offset aponta para o fim exato do arquivo
+FX_SIZE=$(wc -c < "$FX_TMP/fixture.jsonl" | tr -d ' ')
+FX_OFFSET=$(get_state_field "$FX_TMP" "fx-1" "title_scan_offset")
+if [ "$FX_OFFSET" = "$FX_SIZE" ]; then
+  pass "T-T8: title_scan_offset é byte-acurado ($FX_OFFSET)"
+else
+  fail "T-T8: title_scan_offset=$FX_OFFSET, esperado $FX_SIZE"
+fi
+
+# T-T4 — crescimento: registro novo entra no documento e o cabeçalho acompanha
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"segunda pergunta"},"timestamp":"2026-12-12T10:05:00.000Z","promptSource":"typed"}' >> "$FX_TMP/fixture.jsonl"
+run_in_env "$FX_TMP" "$FX_PAYLOAD" > /dev/null
+FX_MD2=$(get_transcript_md "$FX_TMP" "fx-1")
+if [ "$FX_MD2" != "$FX_MD" ] && [[ "$FX_MD2" == *"segunda pergunta"* ]] \
+   && [[ "$FX_MD2" == *"| Registros no JSONL | 7 |"* ]] \
+   && [[ "$FX_MD2" == *"| Fim | 2026-12-12T10:05:00.000Z |"* ]]; then
+  pass "T-T4: registro novo aparece e o cabeçalho se atualiza"
+else
+  fail "T-T4: o documento não cresceu como esperado"
+fi
+
+# T-T5 — reset: transcrição substituída (outro arquivo após /clear)
+cat > "$FX_TMP/fixture.jsonl" <<'FXEOF'
+{"type":"user","message":{"role":"user","content":"sessao nova depois do clear"},"timestamp":"2026-12-12T11:00:00.000Z","promptSource":"typed"}
+FXEOF
+run_in_env "$FX_TMP" "$FX_PAYLOAD" > /dev/null
+FX_MD3=$(get_transcript_md "$FX_TMP" "fx-1")
+if [[ "$FX_MD3" == *"sessao nova depois do clear"* && "$FX_MD3" != *"primeira pergunta"* ]]; then
+  pass "T-T5: transcrição encolhida substitui o documento (reset)"
+else
+  fail "T-T5: o documento antigo sobreviveu ao reset"
+fi
+
+# T-T6 — sem transcript_path: campo ausente e hook não quebra
+FX_TMP2=$(make_test_env)
+NO_TP_PAYLOAD=$(transcript_payload "$FX_TMP2" "fx-2" 0)
+NO_TP_OUT=$(run_in_env "$FX_TMP2" "$NO_TP_PAYLOAD" || true)
+NO_TP_MD=$(get_transcript_md "$FX_TMP2" "fx-2")
+if [ -z "$NO_TP_MD" ] && [[ "$NO_TP_OUT" == *"Model:"* ]]; then
+  pass "T-T6: sem transcript_path o campo fica ausente e a status line sai normal"
+else
+  fail "T-T6: campo presente sem transcript_path, ou hook não produziu status line"
+fi
+
+# T-T7 — o delta da API não carrega a transcrição
+node "$REPO_ROOT/scripts/lib/build-api-delta.mjs" "$FX_TMP/sessions.json" "$FX_TMP/nao-existe" "$FX_TMP/delta.json" 2>/dev/null || true
+if [ -f "$FX_TMP/delta.json" ] \
+   && ! grep -q "transcript_md" "$FX_TMP/delta.json" \
+   && grep -q "\"fx-1\"" "$FX_TMP/delta.json"; then
+  pass "T-T7: o delta da API exclui transcript_md e mantém a sessão"
+else
+  fail "T-T7: o delta da API vazou transcript_md ou perdeu a sessão"
+fi
 
 # ---------------------------------------------------------------------------
 echo ""

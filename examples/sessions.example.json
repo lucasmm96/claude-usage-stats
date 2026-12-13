@@ -90,7 +90,8 @@
           "context_pct": 43,
           "model": "Nemotron 3.5 Lightning (Free)"
         }
-      ]
+      ],
+      "transcript_md": "# Transcrição — Feature implementation\n\n| | |\n|---|---|\n| Sessão | `a1b2c3d4-0001-4000-8000-000000000001` |\n| Projeto | `/home/user/app` |\n| Branch | `main` |\n| Modelo(s) | nemotron-3.5-lightning |\n| Início | 2026-10-05T10:00:00.000Z |\n| Fim | 2026-10-05T11:52:00.000Z |\n| Duração | 112 min |\n| Registros no JSONL | 4 |\n\n---\n\n### 1 · 10:00:00 · Humano\n\nImplement the export feature and add a test for it.\n\n### 2 · 10:00:12 · Assistente\n\nI'll start with the CSV writer.\n\n### 3 · 10:00:20 · Resultado\n\n```\nwrote 4 rows\n```\n\n---\n\n## Registros omitidos\n\nRegistros internos do Claude Code, sem conteúdo conversacional:\n\n| tipo | quantidade |\n|---|---|\n| `cost-state` | 1 |\n"
     },
     "a1b2c3d4-0002-4000-8000-000000000002": {
       "session_id": "a1b2c3d4-0002-4000-8000-000000000002",
