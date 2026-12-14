@@ -276,6 +276,19 @@ function updateUnpricedBadge() {
 function rebuildConfiguredList(data) {
   const list = document.getElementById('p-configured-list');
   list.innerHTML = '';
+  // The remove button carries its model in a data attribute rather than in an
+  // inline onclick. A model name is text out of the log, and building JavaScript
+  // out of it means escaping for two parsers at once — the HTML attribute and
+  // the JS string literal — and having to get both right. Bound once: this list
+  // is rebuilt on every render, and a listener added per rebuild would fire once
+  // per rebuild.
+  if (!list.dataset.bound) {
+    list.dataset.bound = '1';
+    list.addEventListener('click', (e) => {
+      const btn = e.target.closest('.btn-remove');
+      if (btn) removeModel(btn.dataset.model);
+    });
+  }
   const head = document.createElement('div');
   head.className = 'price-grid-head';
   head.innerHTML = `<span>Model</span><span class="num">Input</span><span class="num">Cache rd</span><span class="num">Cache wr</span><span class="num">Output</span><span>Sync</span><span></span>`;
@@ -294,13 +307,13 @@ function rebuildConfiguredList(data) {
       : 'Legacy (set before Portkey sync)';
     const syncLabel = price.syncAt ? new Date(price.syncAt).toLocaleString(UI_LOCALE, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'never';
     item.innerHTML = `
-      <span class="p-name" title="${model}"><span class="p-src ${srcCls}" title="${srcTitle}">${srcIcon}</span><strong>${model}</strong></span>
+      <span class="p-name" title="${esc(model)}"><span class="p-src ${srcCls}" title="${srcTitle}">${srcIcon}</span><strong>${esc(model)}</strong></span>
       <span class="num">${price.input}</span>
       <span class="num">${price.cacheRead}</span>
       <span class="num">${price.cacheWrite}</span>
       <span class="num">${price.output}</span>
       <span class="price-meta" title="Last sync: ${syncLabel}">${syncLabel}</span>
-      <button class="btn-remove" title="Remove" onclick="removeModel('${model.replace(/'/g, "\\'")}')">${ICONS.close}</button>
+      <button class="btn-remove" title="Remove" data-model="${esc(model)}">${ICONS.close}</button>
     `;
     list.appendChild(item);
   }

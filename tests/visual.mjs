@@ -483,6 +483,35 @@ async function pricedState(ctx, name, prices, expectWarning) {
   check(checks, 'cost has value', /\$/.test(data.cost), data.cost);
   check(checks, 'unpriced warning state', expectWarning ? data.warning : !data.warning, JSON.stringify(data));
   const shot = await capture(cdp, `${name}-1440x1000`);
+
+  // The Configured list renders model names, which are text out of the log —
+  // the same probe the session list gets. It also exercises the remove button,
+  // which now carries the name in a data attribute instead of an inline onclick,
+  // so the delegated listener has to receive the whole thing back.
+  const configured = await cdp.eval(`(() => {
+    const hostile = '<img src=x onerror="window.__pwned=1">';
+    const d = getPricingData();
+    d.prices[hostile] = { input: 1, cacheRead: 1, cacheWrite: 1, output: 1, source: 'manual' };
+    savePricingData(d);
+    openPricingModal();
+    switchPricingTab('configured');
+    const btn = [...document.querySelectorAll('#p-configured-list .btn-remove')]
+      .find(b => b.dataset.model === hostile);
+    const ok = {
+      asText: [...document.querySelectorAll('#p-configured-list .p-name')].some(el => el.textContent === hostile),
+      elements: document.querySelectorAll('#p-configured-list img, #p-configured-list b').length,
+      button: !!btn
+    };
+    if (btn) btn.click();
+    ok.removed = !(hostile in getPricingData().prices);
+    closePricingModal();
+    return ok;
+  })()`);
+  check(checks, 'a model name from the log renders as text in the price list',
+    configured.asText && configured.elements === 0, JSON.stringify(configured));
+  check(checks, 'the remove button carries and removes the whole name',
+    configured.button && configured.removed, JSON.stringify(configured));
+
   return { checks, screenshots: [shot] };
 }
 
