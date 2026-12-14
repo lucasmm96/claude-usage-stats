@@ -58,12 +58,37 @@ async function writeTranscriptPieces(sql, payload) {
 // Deliberately per-session, and deliberately not part of GET /api/sessions: that
 // endpoint has no pagination, ships every session, and the report polls it every
 // 60 s — so a transcript there would be re-downloaded constantly for nothing.
-async function readTranscript(sql, sessionId) {
+//
+// Two shapes, never both at once: the assembled text (what the viewer renders)
+// or, with `withPieces`, the rows that make it up (what an export rebuilds the
+// local log's transcript array from).
+async function readTranscript(sql, sessionId, { withPieces = false } = {}) {
   if (typeof sessionId !== 'string' || !sessionId) {
     return { error: 'Missing session_id' };
   }
 
   try {
+    // include=pieces answers with the rows instead of the assembled document.
+    // An export needs the pieces: the joined string cannot be split back into
+    // them, and returning both would send the same megabytes twice.
+    if (withPieces) {
+      const rows = await sql`
+        SELECT at, content, COALESCE(bytes, octet_length(content))::int AS bytes
+        FROM transcript_pieces
+        WHERE session_id = ${sessionId}
+        ORDER BY at
+      `;
+      const pieces = rows.map((r) => ({ at: r.at, content: r.content, bytes: r.bytes }));
+      return {
+        ok: true,
+        session_id: sessionId,
+        transcript_pieces: pieces,
+        pieces: pieces.length,
+        bytes: pieces.reduce((sum, p) => sum + (p.bytes || 0), 0),
+        updated_at: pieces.length ? pieces[pieces.length - 1].at : null,
+      };
+    }
+
     // chr(10) rather than '' — each piece already ends with a newline, and the
     // blank line separating two blocks lives at that boundary. Joining with
     // nothing would glue the last block of one piece to the first of the next.

@@ -21,21 +21,35 @@
 // row per exchange) instead of re-sending the whole document:
 //
 //   node export-transcript.mjs <transcript.jsonl> --pieces --from N --block M
-//                              [--flush-tail] [--full]
+//                              [--flush-tail] [--full] [--max-records N] [--all-pieces]
 //
-//   --from N       byte offset to resume from (from a previous run's report)
-//   --block M      block number the previous run stopped at, so numbering continues
-//   --flush-tail   also emit a trailing assistant run. Without it the run is held
-//                  back: a response still streaming would otherwise be emitted as
-//                  one block and then continue as a second one.
+//   --from N        byte offset to resume from (from a previous run's report)
+//   --block M       block number the previous run stopped at, so numbering continues
+//   --flush-tail    also emit a trailing assistant run. Without it the run is held
+//                   back: a response still streaming would otherwise be emitted as
+//                   one block and then continue as a second one.
+//   --max-records N cap the piece at N records, so a caller rendering a whole
+//                   session can split it into several pieces instead of one
+//                   document-sized piece. The cut is moved forward to the next
+//                   `user` or `system` record, where the renderer would flush a
+//                   pending assistant run anyway — so the pieces still join back
+//                   into exactly the body of the whole document. A piece whose
+//                   records render no block comes back empty, and a caller that
+//                   stores pieces should drop it rather than store a blank one.
+//   --all-pieces    render the whole file in one run and print every piece as a
+//                   JSON array of {at, content}. Without it a caller rendering a
+//                   long session must spawn once per piece, and each spawn
+//                   re-reads and re-parses the whole transcript.
 //
-// Pieces mode writes the piece to stdout and reports where it stopped on stderr.
+// Pieces mode writes the piece to stdout and reports where it stopped on stderr,
+// along with the timestamp of its first dated record (for a caller dating the
+// piece) — `-` when it covers no record that has one.
 
 import fs from 'fs';
 
 const [, , transcriptPath, ...rest] = process.argv;
 if (!transcriptPath) {
-  console.error('usage: node export-transcript.mjs <transcript.jsonl> [--out FILE] [--max-input N] [--max-result N] [--full] [--pieces --from N --block M [--flush-tail]]');
+  console.error('usage: node export-transcript.mjs <transcript.jsonl> [--out FILE] [--max-input N] [--max-result N] [--full] [--pieces --from N --block M [--flush-tail] [--max-records N] [--all-pieces]]');
   process.exit(1);
 }
 const arg = (name, dflt) => {
@@ -50,6 +64,14 @@ const PIECES = rest.includes('--pieces');
 const FROM = Number(arg('--from', 0)) || 0;
 const START_BLOCK = Number(arg('--block', 0)) || 0;
 const FLUSH_TAIL = rest.includes('--flush-tail');
+// Upper bound on the records one piece covers, 0 meaning no bound. A caller
+// storing a whole session as pieces uses it to keep each piece small; the cut is
+// moved forward to a run boundary in renderBlocks, so the pieces still
+// concatenate back into the document body exactly.
+const MAX_RECORDS = Number(arg('--max-records', 0)) || 0;
+// Emit every piece of the file in one run, as a JSON array, instead of the one
+// window this mode otherwise prints. One process for a whole session.
+const ALL_PIECES = rest.includes('--all-pieces');
 
 const raw = fs.readFileSync(transcriptPath, 'utf8');
 
@@ -121,7 +143,7 @@ const resultTextOf = (c) => {
 //
 // Returns the lines, the block number reached, the skipped census, and the index
 // the next run should resume from.
-function renderBlocks(entries, { firstIndex = 0, startBlock = 0, flushTail = true } = {}) {
+function renderBlocks(entries, { firstIndex = 0, startBlock = 0, flushTail = true, maxRecords = 0 } = {}) {
   const L = [];
   const skipped = {};
   let n = startBlock;
@@ -137,7 +159,22 @@ function renderBlocks(entries, { firstIndex = 0, startBlock = 0, flushTail = tru
   // then starts at 0, and the run is held back like any other.
   const tailStart = lastNonAssistant + 1;
   const holdBack = !flushTail && tailStart < entries.length;
-  const end = holdBack ? tailStart : entries.length;
+  let end = holdBack ? tailStart : entries.length;
+
+  // Bound one piece to maxRecords (a caller storing a whole session as pieces
+  // uses it to keep each piece small). The cut has to land where this loop would
+  // itself flush a pending assistant run — that is, on a `user` or `system`
+  // record, since every other type falls through to the skip census without
+  // flushing. Cutting anywhere else emits a run here and again in the next
+  // piece: two blocks where the whole document has one, and a concatenation of
+  // the pieces that no longer reproduces the document. So skipped records are
+  // walked over, not stopped at. Bounded by `end`, or a slice that is one long
+  // trailing assistant run walks off the array.
+  if (maxRecords > 0 && firstIndex + maxRecords < end) {
+    let cut = firstIndex + maxRecords;
+    while (cut < end && entries[cut].rec.type !== 'user' && entries[cut].rec.type !== 'system') cut++;
+    end = cut;
+  }
 
   let pending = null;
   const flush = () => {
@@ -216,28 +253,74 @@ function renderBlocks(entries, { firstIndex = 0, startBlock = 0, flushTail = tru
   }
   flush();
 
-  return { lines: L, blocks: n, skipped, nextIndex: end };
+  return { lines: L, blocks: n, skipped, nextIndex: end, holdBack };
 }
 
 // ---------------------------------------------------------------------------
 // pieces mode
 // ---------------------------------------------------------------------------
-if (PIECES) {
-  const firstIndex = recs.findIndex(r => r.start >= FROM);
-  const from = firstIndex === -1 ? recs.length : firstIndex;
-  const { lines, blocks, nextIndex } = renderBlocks(recs, {
-    firstIndex: from, startBlock: START_BLOCK, flushTail: FLUSH_TAIL,
+const RAW_BYTES = Buffer.byteLength(raw, 'utf8');
+
+// Renders one window: the records at or after `from`, capped at maxRecords and
+// stopped where the renderer would itself flush a pending assistant run.
+function renderWindow(from, startBlock, flushTail) {
+  const found = recs.findIndex(r => r.start >= from);
+  const firstIndex = found === -1 ? recs.length : found;
+  const { lines, blocks, nextIndex, holdBack } = renderBlocks(recs, {
+    firstIndex, startBlock, flushTail, maxRecords: MAX_RECORDS,
   });
 
-  const body = cleanOutput(lines.join('\n'));
-  process.stdout.write(body);
+  // The piece's own first timestamp, for a caller that stores pieces and has to
+  // date them. Deliberately not just the first record's: the records that open a
+  // session — mode, custom-title, last-prompt, attachment, file-history-snapshot
+  // — carry no timestamp at all, so the first record that has one is reported.
+  // Empty when the window covers no record that has one.
+  let firstTs = '';
+  for (let i = firstIndex; i < nextIndex; i++) {
+    const t = recs[i].rec.timestamp;
+    if (typeof t === 'string' && t) { firstTs = t; break; }
+  }
 
-  // Where the next piece resumes. When the tail was held back this is the offset
-  // of the run's first record, so nothing is skipped and nothing is emitted twice.
-  const nextStart = nextIndex < recs.length ? recs[nextIndex].start : Buffer.byteLength(raw, 'utf8');
+  return {
+    body: cleanOutput(lines.join('\n')),
+    blocks,
+    nextIndex,
+    // Where the next window resumes. When the tail was held back this is the
+    // offset of the run's first record, so nothing is skipped and nothing is
+    // emitted twice.
+    nextStart: nextIndex < recs.length ? recs[nextIndex].start : RAW_BYTES,
+    holdBack,
+    firstTs,
+  };
+}
+
+// --all-pieces: the whole file in one process, as a JSON array. A caller
+// rendering a long session into pieces otherwise has to spawn once per piece,
+// and every spawn re-reads and re-parses the entire transcript — minutes of work
+// where one pass does it in milliseconds.
+if (PIECES && ALL_PIECES) {
+  const out = [];
+  let from = FROM;
+  let block = START_BLOCK;
+  while (from < RAW_BYTES) {
+    const w = renderWindow(from, block, true);
+    if (!Number.isFinite(w.nextStart) || w.nextStart <= from) break;
+    if (w.body) out.push({ at: w.firstTs, content: w.body });
+    block = w.blocks;
+    from = w.nextStart;
+  }
+  process.stdout.write(JSON.stringify(out));
+  process.stderr.write(`[pieces | count: ${out.length} | blocks: ${START_BLOCK} -> ${block}]\n`);
+  process.exit(0);
+}
+
+if (PIECES) {
+  const w = renderWindow(FROM, START_BLOCK, FLUSH_TAIL);
+  process.stdout.write(w.body);
   process.stderr.write(
-    `[piece | from: ${FROM} | to: ${nextStart} | blocks: ${START_BLOCK} -> ${blocks}` +
-    ` | bytes: ${Buffer.byteLength(body)}${nextIndex < recs.length ? ' | tail held back' : ''}]\n`
+    `[piece | from: ${FROM} | to: ${w.nextStart} | blocks: ${START_BLOCK} -> ${w.blocks}` +
+    ` | bytes: ${Buffer.byteLength(w.body)} | at: ${w.firstTs || '-'}` +
+    `${w.holdBack ? ' | tail held back' : ''}]\n`
   );
   process.exit(0);
 }

@@ -34,6 +34,23 @@ async function fetchTranscript(sessionId) {
   return data && typeof data.transcript === 'string' ? data.transcript : '';
 }
 
+// Fetches one session's transcript as the pieces that make it up, for the
+// export. Deliberately separate from fetchTranscript: the viewer renders the
+// assembled text, while a rebuild of the local log needs the pieces themselves
+// — asking the endpoint for both would send the same megabytes twice.
+async function fetchTranscriptPieces(apiUrl, apiKey, sessionId) {
+  const base = (apiUrl || '').replace(/\/$/, '');
+  const url = base + '/api/transcript?include=pieces&session_id=' + encodeURIComponent(sessionId);
+  const res = await fetch(url, { headers: { 'Authorization': `Bearer ${apiKey}` } });
+  if (!res.ok) throw new Error(`API error: ${res.status} ${res.statusText}`);
+
+  const data = await res.json();
+  const pieces = data && Array.isArray(data.transcript_pieces) ? data.transcript_pieces : [];
+  // Same `at` normalization the rest of the export applies, so the file this
+  // writes is in the hook's timestamp format.
+  return pieces.map(p => ({ at: apiTsToLocal(p.at), content: p.content }));
+}
+
 async function tryAutoLoadApi() {
   let apiUrl, apiKey;
   try {
@@ -142,9 +159,13 @@ function apiTsToLocal(iso) {
 
 // Rebuilds a session in the exact shape and key order the hook script writes
 // locally (docs/log-format.md): session_name, profile, model, started_at,
-// last_activity_at, _state (present keys only), log entries with `at` first.
-// Null-valued keys from the read-handler are preserved as explicit nulls.
-function buildLocalSession(s) {
+// last_activity_at, _state (present keys only), log entries with `at` first,
+// then `transcript` last. Null-valued keys from the read-handler are preserved
+// as explicit nulls.
+//
+// The transcript is passed in rather than read off `s`: the session list carries
+// only the has_transcript flag, and the pieces are fetched per session.
+function buildLocalSession(s, transcript) {
   const st = s._state || {};
   const out = { session_id: s.session_id };
   if ('session_name' in s) out.session_name = s.session_name;
@@ -152,10 +173,14 @@ function buildLocalSession(s) {
   if ('model' in s) out.model = s.model;
   if ('started_at' in s) out.started_at = apiTsToLocal(s.started_at);
   if ('last_activity_at' in s) out.last_activity_at = apiTsToLocal(s.last_activity_at);
-  // _state: only the keys the database has, in the hook script's write order
-  // (old sessions predate custom_title/title_scan_offset/real_model).
+  // _state: only the keys the database has, in the hook script's write order.
+  // The three transcript cursors belong here as much as the rest — without them
+  // a restored local file re-renders the whole transcript on the session's next
+  // hook call. Old sessions predate them, and `transcript_src` is a retired key
+  // the hook no longer writes, so it is dropped rather than round-tripped.
   out._state = {};
-  for (const k of ['total_in', 'total_out', 'last_ctx', 'custom_title', 'title_scan_offset', 'real_model']) {
+  for (const k of ['total_in', 'total_out', 'last_ctx', 'custom_title', 'title_scan_offset', 'real_model',
+                   'transcript_offset', 'transcript_block', 'transcript_checked']) {
     if (k in st) out._state[k] = st[k];
   }
   out.log = (s.log || []).map(e => {
@@ -169,6 +194,9 @@ function buildLocalSession(s) {
     if (e.model != null) entry.model = e.model;
     return entry;
   });
+  // Last, exactly where the hook writes it, so a session this rebuilds differs
+  // from a hook-written one only by what is genuinely absent.
+  if (Array.isArray(transcript) && transcript.length) out.transcript = transcript;
   return out;
 }
 
@@ -191,7 +219,6 @@ async function exportApiData() {
     if (!data || data.error || !data.sessions) {
       throw new Error(data && data.error ? data.error : 'Unexpected API response');
     }
-    const sessions = {};
     // The local log keeps sessions in creation order (started_at ascending);
     // the API returns them last_activity_at DESC, so sort to match the local
     // file layout before building the export.
@@ -200,7 +227,30 @@ async function exportApiData() {
       const tb = b[1].started_at || '';
       return ta < tb ? -1 : ta > tb ? 1 : 0;
     });
-    for (const [id, s] of ordered) sessions[id] = buildLocalSession(s);
+
+    // The transcript is the largest thing this app stores and the session list
+    // carries only a flag for it, so it is fetched one session at a time.
+    // Sequential on purpose: a burst of multi-megabyte requests is how a
+    // serverless function runs out of memory, and this is a button someone
+    // presses once.
+    const withTranscript = ordered.filter(([, s]) => s.has_transcript === true);
+    const transcripts = {};
+    let failed = 0;
+    for (let i = 0; i < withTranscript.length; i++) {
+      const id = withTranscript[i][0];
+      setApiModalStatus('', `Fetching transcripts… ${i + 1}/${withTranscript.length}`);
+      try {
+        transcripts[id] = await fetchTranscriptPieces(apiUrl, apiKey, id);
+      } catch(e) {
+        // One unreadable transcript must not cost the whole export; the status
+        // line reports the count at the end.
+        failed++;
+        console.warn('Export: could not fetch the transcript of', id, e.message);
+      }
+    }
+
+    const sessions = {};
+    for (const [id, s] of ordered) sessions[id] = buildLocalSession(s, transcripts[id]);
     const out = JSON.stringify({ sessions }, null, 2);
     const date = new Date().toISOString().slice(0, 10);
     const blob = new Blob([out], { type: 'application/json' });
@@ -210,7 +260,11 @@ async function exportApiData() {
     document.body.appendChild(a);
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
-    setApiModalStatus('ok', `Exported ${Object.keys(sessions).length} sessions (${(out.length / 1048576).toFixed(2)} MB)`);
+    setApiModalStatus(failed ? 'err' : 'ok',
+      `Exported ${Object.keys(sessions).length} sessions, ` +
+      `${withTranscript.length - failed}/${withTranscript.length} transcripts ` +
+      `(${(out.length / 1048576).toFixed(2)} MB)` +
+      (failed ? ` — ${failed} transcript(s) could not be fetched` : ''));
   } catch(e) {
     setApiModalStatus('err', 'Export failed: ' + e.message);
   } finally {

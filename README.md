@@ -170,12 +170,14 @@ The script can upload your log to a PostgreSQL database after each response via 
 claude-usage-stats.sh
   ├── writes ~/.claude/claude-usage-stats/sessions.json  (always, primary)
   ├── git commit+push to backup repo             (if BACKUP_REPO configured)
-  └── curl POST /api/ingest                      (if API_URL configured, background)
+  ├── curl POST /api/ingest                      (if API_URL configured, background)
+  └── curl POST /api/transcript                  (transcript pieces, same conditions)
 
 https://claude-usage-stats.vercel.app/
-  ├── /             → report SPA (static)
-  ├── /api/ingest   → serverless function (POST)
-  └── /api/sessions → serverless function (GET)
+  ├── /               → report SPA (static)
+  ├── /api/ingest     → serverless function (POST)
+  ├── /api/sessions   → serverless function (GET)
+  └── /api/transcript → serverless function (POST pieces, GET them back)
 ```
 
 ### Deploy your own instance
@@ -344,6 +346,20 @@ when findings remain after `tests/design-baseline.json`. The visual harness
 renders the report through headless Chrome and writes screenshots plus a
 manifest under `tests/artifacts/visual/` (gitignored). It needs network access
 for the pinned Chart.js CDN.
+
+### One-shot maintenance scripts
+
+`report/js/*.mjs` holds the scripts run by hand rather than loaded by the report.
+They are zero-dependency and take `API_URL` / `API_KEY` from the environment.
+
+| script | what it does |
+|---|---|
+| `migrate-to-db.mjs` | uploads a whole `sessions.json` to the database, in batches |
+| `backfill-routed-models.mjs` | replaces router-alias model names with the model that actually answered, in the log and in the database |
+| `backfill-transcripts.mjs` | renders the transcripts of sessions that predate the transcript feature from Claude Code's own JSONL, uploads them, and rebuilds the local log as a mirror of the database |
+
+`backfill-transcripts.mjs` is a dry run unless given `--apply`. `--limit N` tries
+a few sessions first, and the local log is backed up before it is rewritten.
 
 The report design contract is **[docs/design.md](docs/design.md)**. The Apple
 design skill is pinned under `.claude/skills/apple-design/` and must not be

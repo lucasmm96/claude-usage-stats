@@ -681,6 +681,96 @@ fi
 
 # ---------------------------------------------------------------------------
 echo ""
+echo "=== TRANSCRIPT PIECE SPLITTING TESTS ==="
+# ---------------------------------------------------------------------------
+# Fatiar uma sessão inteira em peças (--max-records) exige que o corte caia onde
+# o renderizador faria flush de um run de assistente — num registro `user` ou
+# `system`. Um registro ignorado no meio (mode, attachment, api-request) NÃO é
+# fronteira: parar nele emitiria o run aqui e de novo na peça seguinte, dois
+# blocos onde o documento tem um, e as peças deixariam de remontar o documento.
+# O primeiro registro não tem timestamp de propósito — é o que acontece em todo
+# arquivo real (mode, custom-title, last-prompt) e é o caso que o `at` precisa
+# pular.
+
+SPL_TMP=$(make_test_env)
+SPL_FX="$SPL_TMP/split.jsonl"
+cat > "$SPL_FX" <<'FXEOF'
+{"type":"custom-title","customTitle":"sem timestamp"}
+{"type":"assistant","message":{"role":"assistant","model":"m","content":[{"type":"text","text":"parte A"}]},"timestamp":"2026-12-13T10:00:00.000Z"}
+{"type":"mode","mode":"x"}
+{"type":"assistant","message":{"role":"assistant","model":"m","content":[{"type":"text","text":"parte B"}]},"timestamp":"2026-12-13T10:00:05.000Z"}
+{"type":"user","message":{"role":"user","content":"pergunta"},"timestamp":"2026-12-13T10:00:10.000Z","promptSource":"typed"}
+{"type":"assistant","message":{"role":"assistant","model":"m","content":[{"type":"text","text":"resposta"}]},"timestamp":"2026-12-13T10:00:15.000Z"}
+FXEOF
+
+# T-U5 — o corte não parte o run: a peça leva "parte A" e "parte B" num bloco só.
+node "$REPO_ROOT/scripts/lib/export-transcript.mjs" "$SPL_FX" --pieces --from 0 --block 0 \
+  --full --flush-tail --max-records 1 2>"$SPL_TMP/r5" >"$SPL_TMP/s5" || true
+SPL_BLOCKS=$(grep -c '^### ' "$SPL_TMP/s5" 2>/dev/null || echo 0)
+if [ "$SPL_BLOCKS" = "1" ] && grep -q "parte B" "$SPL_TMP/s5"; then
+  pass "T-U5: --max-records não corta no meio de um run de assistente"
+else
+  fail "T-U5: o run foi partido (blocos=$SPL_BLOCKS, parte B: $(grep -c 'parte B' "$SPL_TMP/s5" 2>/dev/null || echo 0))"
+fi
+
+# T-U6 — o `at` reportado é o do primeiro registro DATADO, não o do primeiro
+node "$REPO_ROOT/scripts/lib/export-transcript.mjs" "$SPL_FX" --pieces --from 0 --block 0 \
+  --full --flush-tail --max-records 1 2>"$SPL_TMP/r6" >/dev/null || true
+if grep -q "at: 2026-12-13T10:00:00.000Z" "$SPL_TMP/r6"; then
+  pass "T-U6: a peça reporta o primeiro registro datado como 'at'"
+else
+  fail "T-U6: 'at' errado ou ausente ($(sed -n 's/.*\(at: [^ |]*\).*/\1/p' "$SPL_TMP/r6"))"
+fi
+
+# T-U7 — --all-pieces monta exatamente o corpo do documento inteiro
+node "$REPO_ROOT/scripts/lib/export-transcript.mjs" "$SPL_FX" --pieces --all-pieces \
+  --from 0 --block 0 --full --max-records 1 2>/dev/null >"$SPL_TMP/all.json" || true
+node "$REPO_ROOT/scripts/lib/export-transcript.mjs" "$SPL_FX" --full 2>/dev/null >"$SPL_TMP/full.md"
+SPL_OK=$(node -e "
+const fs=require('fs'), d=process.argv[1];
+let pieces; try { pieces=JSON.parse(fs.readFileSync(d+'/all.json','utf8')); } catch { process.stdout.write('no'); process.exit(0); }
+const assembled=pieces.map(p=>p.content).join('\n');
+const full=fs.readFileSync(d+'/full.md','utf8');
+const s=full.indexOf('### 1 '), e=full.lastIndexOf('\n---\n');
+process.stdout.write(assembled===full.slice(s,e)?'yes':'no');
+" "$SPL_TMP" 2>/dev/null || echo no)
+if [ "$SPL_OK" = "yes" ]; then
+  pass "T-U7: --all-pieces remonta exatamente o corpo do documento"
+else
+  fail "T-U7: a montagem de --all-pieces difere do documento"
+fi
+
+# T-U8 — readTranscript: com include=pieces devolve as peças, sem ele o texto
+UPD_API=$(node -e "
+const { readTranscript } = require(process.argv[1] + '/api/lib/transcript-handler.js');
+const rows=[{at:'2026-12-13T10:00:00.000Z',content:'a\n',bytes:2},
+            {at:'2026-12-13T10:01:00.000Z',content:'b\n',bytes:2}];
+const sql=()=>Promise.resolve(rows);
+(async()=>{
+  const p=await readTranscript(sql,'s1',{withPieces:true});
+  const t=await readTranscript(sql,'s1');
+  const piecesOk = Array.isArray(p.transcript_pieces) && p.transcript_pieces.length===2 &&
+                   p.pieces===2 && p.bytes===4 && !('transcript' in p);
+  const textOk = 'transcript' in t && !('transcript_pieces' in t);
+  process.stdout.write(piecesOk && textOk ? 'ok' : 'no');
+})().catch(()=>process.stdout.write('no'));
+" "$REPO_ROOT" 2>/dev/null || echo no)
+if [ "$UPD_API" = "ok" ]; then
+  pass "T-U8: include=pieces devolve as peças; sem ele, o texto montado"
+else
+  fail "T-U8: readTranscript não separou os dois modos ($UPD_API)"
+fi
+
+# T-U9 — o backfill recusa rodar sem API_KEY, antes de tocar em qualquer coisa
+# `|| true`: o script sai com 1 de propósito aqui, e o run.sh roda com pipefail.
+UPD_GUARD=$(env -u API_KEY -u API_URL node "$REPO_ROOT/report/js/backfill-transcripts.mjs" 2>&1 | head -1 || true)
+case "$UPD_GUARD" in
+  *"API_KEY env var required"*) pass "T-U9: o backfill exige API_KEY antes de escrever" ;;
+  *) fail "T-U9: o backfill não guardou contra API_KEY ausente ($UPD_GUARD)" ;;
+esac
+
+# ---------------------------------------------------------------------------
+echo ""
 echo "=== DESIGN STATIC CHECKS (advisory) ==="
 # Advisory by design: never increments FAIL or blocks the suite.
 if node "$REPO_ROOT/tests/design-check.mjs" --static; then

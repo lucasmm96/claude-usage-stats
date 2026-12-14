@@ -101,7 +101,18 @@ uploading is a copy — nothing is re-rendered for the API.
   delta posted to `/api/ingest` (`scripts/lib/build-api-delta.mjs` strips it): a
   session runs to megabytes and the serverless request-body limit is 4.5 MB.
   Pieces go to `POST /api/transcript`, one batch per hook call, and are read back
-  with `GET /api/transcript?session_id=…`.
+  with `GET /api/transcript?session_id=…` — the assembled Markdown, or with
+  `&include=pieces` the rows that make it up.
+- **A session from before this field can be reconstructed.** Its raw JSONL is
+  still under `~/.claude/projects/`, and `report/js/backfill-transcripts.mjs`
+  renders those into pieces, uploads them and rebuilds the local log.
+  `export-transcript.mjs --pieces --max-records N` splits one session into
+  several pieces, cutting only at a `user` or `system` record — the records where
+  the renderer flushes a pending assistant run — so the pieces still join back
+  into exactly the body of the whole document. A piece's `at` is the timestamp of
+  its first *dated* record (the records that open a file carry none), and it is
+  clamped to rise with each piece: the database reassembles a transcript with
+  `ORDER BY at`, so a piece dated before its predecessor would scramble it.
 
 **Warning:** this field holds the conversation, not just counters. With no
 clipping, whatever appeared in tool output — tokens, keys, file contents — is in

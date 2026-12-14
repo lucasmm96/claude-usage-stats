@@ -81,13 +81,22 @@ The report auto-saves the key in `localStorage` and reconnects on every page loa
 claude-usage-stats.sh
   ├── writes ~/.claude/claude-usage-stats/sessions.json  (always, primary)
   ├── git commit+push to backup repo             (if BACKUP_REPO configured)
-  └── curl POST /api/ingest                      (if API_URL configured, background)
+  ├── curl POST /api/ingest                      (if API_URL configured, background)
+  └── curl POST /api/transcript                  (transcript pieces, same conditions)
 
 https://claude-usage-stats.vercel.app/
-  ├── /            → report/index.html           (static SPA)
-  ├── /api/ingest  → api/ingest.js               (serverless function)
-  └── /api/sessions → api/sessions.js            (serverless function)
+  ├── /               → report/index.html        (static SPA)
+  ├── /api/ingest     → api/ingest.js            (serverless function)
+  ├── /api/sessions   → api/sessions.js          (serverless function)
+  └── /api/transcript → api/transcript.js        (serverless function)
 ```
+
+`POST /api/transcript` carries a session's transcript, one piece per exchange,
+on its own endpoint: it runs to megabytes and the serverless request body is
+capped at 4.5 MB, so it cannot ride the session delta. `GET /api/transcript`
+reads a session's transcript back — the assembled Markdown, or with
+`?include=pieces` the pieces themselves (which is what the report's **Export
+JSON** needs to rebuild a local log).
 
 ---
 
