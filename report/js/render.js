@@ -297,12 +297,18 @@ function renderAll() {
     // carries only the flag. Here it decides an indicator and nothing else — the
     // text is still resolved on demand, when someone opens the session.
     const hasTranscript = Array.isArray(sess.transcript) || sess.has_transcript === true;
+    // Everything read from the log is text, not markup: a session title or a
+    // model name is whatever the transcript happened to contain, and both reach
+    // the DOM through innerHTML. A title with a `"` in it would otherwise end
+    // the `title` attribute and the rest of it would be parsed as markup. `esc`
+    // is the shared escaper (daily-chart.js); it covers `&`, `<`, `>` and `"`,
+    // which is every context used here — the attributes are double-quoted.
     el.innerHTML = `
       <div class="sess-head">
-        <div class="sess-name" title="${sess.session_name || sess.session_id}">${sess.session_name || sess.session_id.slice(0, 8)}</div>
+        <div class="sess-name" title="${esc(sess.session_name || sess.session_id)}">${esc(sess.session_name || sess.session_id.slice(0, 8))}</div>
         ${hasTranscript ? `<span class="sess-badge">${ICONS.transcript}<span class="sr-only">Has a transcript</span></span>` : ''}
       </div>
-      <div class="sess-meta">${sess.model}</div>
+      <div class="sess-meta">${esc(sess.model)}</div>
       <div class="sess-meta">${fmtN(st.total)} &middot; ${fmtDt(sess.started_at)}</div>
     `;
     const select = () => {
@@ -394,8 +400,8 @@ function renderDetail(sess) {
       <button class="btn btn-sm detail-back" type="button" onclick="backToSessions()" aria-label="Back to sessions">${ICONS.chevronLeft}Sessions</button>
       <div class="detail-head-row">
         <div>
-          <h2>${sess.session_name || sess.session_id}</h2>
-          <p>${modelDisplay} &middot; ${fmtDt(sess.started_at)} &middot; ${fmtDur(sess.started_at, sess.last_activity_at)} &middot; ${st.exch.length} exchanges</p>
+          <h2>${esc(sess.session_name || sess.session_id)}</h2>
+          <p>${esc(modelDisplay)} &middot; ${fmtDt(sess.started_at)} &middot; ${fmtDur(sess.started_at, sess.last_activity_at)} &middot; ${st.exch.length} exchanges</p>
         </div>
         ${hasTranscript ? `<button class="btn btn-sm detail-transcript" type="button" onclick="openTranscriptModal()">${ICONS.transcript}Transcript</button>` : ''}
       </div>
@@ -404,7 +410,7 @@ function renderDetail(sess) {
       <div><div class="ds-label">Total tokens</div><div class="ds-val">${fmtN(st.total)}</div></div>
       <div><div class="ds-label">Cache hit rate</div><div class="ds-val">${Math.round(st.cacheHit)}%</div></div>
       <div><div class="ds-label">Compacts</div><div class="ds-val">${st.compacts}</div></div>
-      <div><div class="ds-label">Last context</div><div class="ds-val">${sess._state?.last_ctx ?? '—'}%</div></div>
+      <div><div class="ds-label">Last context</div><div class="ds-val">${esc(sess._state?.last_ctx ?? '—')}%</div></div>
     </div>
     <div class="chart-section">
       <h3>Tokens per Exchange</h3>

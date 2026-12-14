@@ -392,6 +392,38 @@ async function standardState(ctx, name, scheme) {
     check(checks, `canvas ${c.id} role`, c.role === 'img', JSON.stringify(c));
     check(checks, `canvas ${c.id} label`, !!c.label, JSON.stringify(c));
   }
+  // Anything read from the log is text: a session title is whatever the
+  // transcript happened to contain, and it reaches the DOM through innerHTML.
+  // The probe is given the newest last_activity_at so it sorts first and becomes
+  // the active session, which puts it in the detail header as well as the list.
+  const injected = await cdp.eval(`(() => {
+    const id = 'xss-probe';
+    const title = '<img src=x onerror="window.__pwned=1">';
+    globalData.sessions[id] = {
+      session_id: id, session_name: title, model: '<b>m</b>',
+      started_at: '2030-01-01T00:00:00.000Z', last_activity_at: '2030-01-01T01:00:00.000Z',
+      log: [{ at: '2030-01-01T00:30:00.000Z', input_tokens: 1, cache_read_tokens: 0,
+              cache_write_tokens: 0, output_tokens: 1, context_pct: 1 }]
+    };
+    renderAll();
+    // Selecting it explicitly: renderAll keeps the session that was already
+    // active, so a new row does not become the detail on its own.
+    const item = [...document.querySelectorAll('.sess-item')]
+      .find(el => (el.querySelector('.sess-name') || {}).textContent === title);
+    if (item) item.click();
+    const ok = {
+      asText: !!item,
+      inDetail: (document.querySelector('.detail-header h2') || {}).textContent === title,
+      elements: document.querySelectorAll('.sess-item img, .sess-item b, .sess-meta b, .detail-header img, .detail-header b').length
+    };
+    delete globalData.sessions[id];
+    renderAll();
+    return ok;
+  })()`);
+  check(checks, 'a session title from the log renders as text, in the list and the detail',
+    injected.asText && injected.inDetail, JSON.stringify(injected));
+  check(checks, 'no element is built from log text', injected.elements === 0, JSON.stringify(injected));
+
   const shot = await capture(cdp, `standard-${scheme}-1440x1000`);
   return { checks, screenshots: [shot], bg: data.bg };
 }
