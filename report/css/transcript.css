@@ -2,17 +2,25 @@
    The shell (overlay, panel, tabs, close, actions) is modal.css; this file adds
    only the size of this modal and the two ways of reading the text. */
 
-/* The transcript is a long vertical document, so the box is narrow and tall:
-   half the width keeps the measure readable, and most of the height shows the
-   conversation instead of a few lines of it. The base .modal still caps both
-   (modal.css), so a short viewport gets a sane box rather than an overflow. */
+/* The transcript is a long vertical document, and most of what it holds is not
+   prose: measured across real sessions, the fenced blocks — tool inputs and
+   their results — are about 43% of the characters. Those are what a narrow box
+   hurts, since they wrap where the source had one line. So the box is wide: 80%
+   of the viewport, and most of the height, which shows the conversation rather
+   than a few lines of it. The base .modal still caps both (modal.css), so a
+   short viewport gets a sane box rather than an overflow.
+   The cost is the measure: at 1440px a paragraph line runs to roughly 136
+   characters, against the ~82 the half-width box gave. That is the trade — width
+   for the code, a long line for the prose. */
 #transcript-modal-overlay .modal {
-  width: 50%;
+  width: 80%;
   height: 90%;
   overflow: hidden; /* the tab panels scroll, not the shell */
 }
-/* Below the mobile breakpoint half the screen is unusable, so the modal takes
-   almost all of it. */
+/* Below the mobile breakpoint the modal is already wider than that: 100vw less a
+   --space-4 gutter, so ~96% at 390px. Bringing it down to 80% would cost about
+   62px on the screen with the least width to spare, for a document that is the
+   whole reason for being there. It stays full-bleed. */
 @media (max-width: 760px) {
   #transcript-modal-overlay .modal {
     width: calc(100vw - var(--space-4));

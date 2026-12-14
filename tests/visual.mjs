@@ -619,6 +619,29 @@ async function transcriptModalState(ctx) {
   check(checks, 'two tabs', data.tabs.length === 2, JSON.stringify(data.tabs));
   check(checks, 'raw Markdown shown as highlighted source', data.source && data.highlights > 0, JSON.stringify(data));
   check(checks, 'no horizontal overflow', !data.overflow, String(data.overflow));
+
+  // The box is sized for the code it holds rather than for prose: 80% of the
+  // viewport on the web. Below the breakpoint it is already wider than that and
+  // stays full-bleed, so re-applying the emulation is all it takes to check both
+  // — the media query re-evaluates without a reload.
+  const webSize = await cdp.eval(`(() => {
+    const el = document.querySelector('#transcript-modal-overlay .modal');
+    return { w: parseFloat(getComputedStyle(el).width), vw: window.innerWidth };
+  })()`);
+  check(checks, 'the modal takes 80% of the viewport on the web',
+    Math.abs(webSize.w / webSize.vw - 0.8) < 0.01, JSON.stringify(webSize));
+
+  await setupState(cdp, { viewport: mobile, scheme: 'dark' });
+  await sleep(200);
+  const narrowSize = await cdp.eval(`(() => {
+    const el = document.querySelector('#transcript-modal-overlay .modal');
+    return { w: parseFloat(getComputedStyle(el).width), vw: window.innerWidth };
+  })()`);
+  check(checks, 'on mobile the modal stays full-bleed, past 80%',
+    narrowSize.w > narrowSize.vw * 0.9, JSON.stringify(narrowSize));
+
+  await setupState(cdp, { viewport: desktop, scheme: 'dark' });
+  await sleep(200);
   const shotRaw = await capture(cdp, 'transcript-modal-raw-dark-1440x1000');
 
   await cdp.eval("switchTranscriptTab('rendered')");
