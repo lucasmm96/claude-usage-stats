@@ -292,8 +292,16 @@ function renderAll() {
     el.className = 'sess-item';
     el.tabIndex = 0;
     el.setAttribute('role', 'button');
+    // The same test the detail header makes, for the same reason: a local file,
+    // a URL or a GitHub repo carries the transcript itself, the Database source
+    // carries only the flag. Here it decides an indicator and nothing else — the
+    // text is still resolved on demand, when someone opens the session.
+    const hasTranscript = Array.isArray(sess.transcript) || sess.has_transcript === true;
     el.innerHTML = `
-      <div class="sess-name" title="${sess.session_name || sess.session_id}">${sess.session_name || sess.session_id.slice(0, 8)}</div>
+      <div class="sess-head">
+        <div class="sess-name" title="${sess.session_name || sess.session_id}">${sess.session_name || sess.session_id.slice(0, 8)}</div>
+        ${hasTranscript ? `<span class="sess-badge">${ICONS.transcript}<span class="sr-only">Has a transcript</span></span>` : ''}
+      </div>
       <div class="sess-meta">${sess.model}</div>
       <div class="sess-meta">${fmtN(st.total)} &middot; ${fmtDt(sess.started_at)}</div>
     `;

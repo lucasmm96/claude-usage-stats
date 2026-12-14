@@ -548,8 +548,17 @@ body:not(.has-data) #main { display: none; }
 .sess-item:hover { background: var(--surface); }
 .sess-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .sess-item.active { background: var(--surface2); border-left-color: var(--accent); }
+.sess-head { display: flex; align-items: center; gap: var(--space-2); }
+/* min-width: 0 is what lets a flex child shrink, and so what keeps the ellipsis
+   working now that the name shares its row with the badge. */
+.sess-head .sess-name { flex: 1 1 auto; min-width: 0; }
 .sess-name { font-weight: 500; font-size: var(--text-base); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sess-meta { font-size: var(--text-sm); color: var(--muted); margin-top: 1px; }
+/* Marks the sessions that carry their conversation, so the list can be read
+   without opening each one. Muted like the meta lines below it: it is a note in
+   the margin, not a status that competes with the name. */
+.sess-badge { display: inline-flex; flex-shrink: 0; color: var(--muted); }
+.sess-badge svg { width: 12px; height: 12px; }
 
 /* --- Narrow screens --- */
 @media (max-width: 760px) {

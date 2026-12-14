@@ -508,6 +508,28 @@ async function transcriptModalState(ctx) {
   await navigate(cdp, `http://127.0.0.1:${port}/report/?data=${encodeURIComponent(`http://127.0.0.1:${port}/examples/sessions.example.json`)}&v=${Date.now()}`, null,
     "document.body.classList.contains('has-data') && document.querySelectorAll('.sess-item').length > 0");
 
+  // The list marks the sessions that carry a transcript, so the set can be read
+  // without opening each one. The example file has exactly one, and the mark has
+  // to be that one — a badge on every row would say nothing.
+  const badges = await cdp.eval(`(() => {
+    const items = [...document.querySelectorAll('.sess-item')];
+    const marked = items.filter(el => !!el.querySelector('.sess-badge'));
+    return {
+      total: items.length,
+      marked: marked.length,
+      unmarked: items.length - marked.length,
+      names: marked.map(el => el.querySelector('.sess-name')?.textContent || ''),
+      label: marked[0]?.querySelector('.sr-only')?.textContent || '',
+      focusable: marked.some(el => el.querySelector('.sess-badge').matches('a, button, [tabindex]'))
+    };
+  })()`);
+  check(checks, 'list marks the sessions with a transcript, and only those',
+    badges.marked === 1 && badges.unmarked > 0, JSON.stringify(badges));
+  check(checks, 'the marked session is the one that has a transcript',
+    (badges.names[0] || '').includes('Feature implementation'), JSON.stringify(badges.names));
+  check(checks, 'the mark carries a text equivalent', badges.label === 'Has a transcript', badges.label);
+  check(checks, 'the mark adds no focus target of its own', !badges.focusable, String(badges.focusable));
+
   // The example file carries a transcript on its first session.
   await cdp.eval(`(() => {
     const items = [...document.querySelectorAll('.sess-item')];

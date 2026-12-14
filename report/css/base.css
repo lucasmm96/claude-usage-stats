@@ -37,6 +37,7 @@ h1, h2, h3 { line-height: 1.25; }
 .p-src svg,
 .btn-remove svg,
 .cost-warning svg,
+.sess-badge svg,
 .toast-action svg {
   fill: none;
   stroke: currentColor;
