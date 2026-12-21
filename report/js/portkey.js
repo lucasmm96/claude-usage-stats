@@ -350,3 +350,36 @@ function kickoffSync() {
     syncPrices(globalData.sessions);
   }
 }
+
+// ---- Auto-resync on first sight of an unpriced model ----
+// Same engine as the modal's "Resync prices" button, fired automatically the
+// first time a model appears with no price at all (its costs would fall back to
+// _default). The name is recorded in the pricing blob's `autoSyncTried` BEFORE
+// the sync runs, so a failed attempt is never retried automatically — the 6h
+// timer and the button remain the retry paths. The marker rides the pricing
+// blob, so "Clear all" resets it; removing a single model's price keeps it, so a
+// hand-deleted price is not silently fetched back.
+function autoResyncUnpriced() {
+  if (_syncing) return false;                // a sync in flight already attempts every target
+  if (typeof findPrice !== 'function' || typeof extractModelsFromLog !== 'function') return false;
+  if (!globalData || !globalData.sessions) return false;
+  const data = _getPricingData();
+  if (!data || !data.prices) return false;
+  const tried = data.autoSyncTried = data.autoSyncTried || {};
+  const fresh = [];
+  for (const name of extractModelsFromLog(globalData.sessions)) {
+    if (!name || tried[name]) continue;
+    if (findPrice(name, data) !== null) continue;   // priced, exactly or fuzzily
+    fresh.push(name);
+  }
+  if (!fresh.length) return false;           // nothing new → silent no-op
+  const nowISO = new Date().toISOString();
+  for (const name of fresh) tried[name] = nowISO;
+  _savePricingData(data);
+  // Storage blocked → the markers did not persist; firing anyway would re-fire
+  // on every load, so refuse instead.
+  const verify = _getPricingData();
+  if (!verify || !verify.autoSyncTried || !fresh.every(n => verify.autoSyncTried[n])) return false;
+  syncPrices(globalData.sessions).catch(() => {});  // fire-and-forget; the engine guards concurrency
+  return true;
+}

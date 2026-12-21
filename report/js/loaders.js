@@ -16,6 +16,11 @@ function loadJson(text, source) {
     globalData = d;
     stopAutoRefresh();
     renderAll();
+    // Before kickoffSync, not after: syncPrices flips _syncing synchronously on
+    // entry, so a check placed after it would see a sync in flight on every load
+    // and never fire. Firing here replaces the kickoff instead (the guard drops
+    // it), so a load still runs exactly one sync.
+    autoResyncUnpriced();
     kickoffSync();
     if (source && (source.type === 'url' || source.type === 'github' || source.type === 'api')) {
       startAutoRefresh(source);

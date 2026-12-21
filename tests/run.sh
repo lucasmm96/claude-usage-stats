@@ -450,6 +450,17 @@ while IFS= read -r line; do
   esac
 done <<< "$REPORT_RESULT"
 
+# O auto-resync é o único comportamento do report que não dá para fixar
+# re-implementando helpers: o que importa é a interação com o motor syncPrices
+# de verdade (a guarda _syncing, o marcador gravado ANTES de disparar o sync, e
+# o marcador sobrevivendo à migração v2). Por isso este carrega os scripts reais
+# do report num contexto vm.
+if node "$REPO_ROOT/tests/report-pricing.mjs" >/dev/null 2>&1; then
+  pass "T-R1..R7: auto-resync de modelo não precificado (marcador, sync em voo, migração, ordem do load)"
+else
+  fail "T-R*: $(node "$REPO_ROOT/tests/report-pricing.mjs" 2>&1 | tail -1)"
+fi
+
 # ---------------------------------------------------------------------------
 echo ""
 echo "=== TRANSCRIPT CAPTURE TESTS ==="

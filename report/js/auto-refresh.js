@@ -60,6 +60,10 @@ async function _arDoFetch() {
     _arLastSig = sig;
     globalData = data;
     renderAll();
+    // Polled data never triggered a sync before, so a model arriving between
+    // loads stayed unpriced until the 6h timer. Only reached when the signature
+    // changed; an in-flight sync makes this a silent skip, retried next poll.
+    autoResyncUnpriced();
     _arSucceed();
 
   } catch (e) {

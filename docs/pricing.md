@@ -29,17 +29,29 @@ broader visual system.
       ]
     }
   },
-  "_default": { "input": 0, "cacheRead": 0, "cacheWrite": 0, "output": 0 }
+  "_default": { "input": 0, "cacheRead": 0, "cacheWrite": 0, "output": 0 },
+  "autoSyncTried": {                    // one timestamp per model that had its single automatic attempt
+    "Some New Model": "2026-12-21T09:14:03.120Z"
+  }
 }
 ```
 
 Migrated pre-v2 entries get `source: "legacy"`. Manual saves set `source: "manual"` and are
-never overwritten by the sync.
+never overwritten by the sync. `autoSyncTried` is additive — no version bump, and the v2
+migration leaves it alone. It is cleared only by "Clear all" (which removes the whole blob),
+so the automatic attempt starts fresh after a wipe; removing a single model's price keeps its
+marker, so a hand-deleted price is not silently fetched back.
 
 ## Auto-population (Portkey)
 
 - **Trigger**: after every data load, and then every ~6 hours (with 0–15 min jitter), from
   `portkey.js`. A button in the pricing modal ("Resync prices") runs it on demand.
+- **First sight of an unpriced model** — one with no price entry at all, so its costs would
+  fall back to `_default` — fires the same engine automatically, once per model. The name is
+  recorded in `autoSyncTried` *before* the sync runs, so a failed attempt is never retried by
+  this path: the 6h timer and the button remain the retry paths. The check runs on every data
+  load and on every auto-refresh poll, which closes the gap where polled data never triggered
+  a sync at all.
 - **Source**: `https://configs.portkey.ai/pricing/{provider}.json` — one bulk JSON per
   provider, no API key. Cached in localStorage for 24h (key `claude_usage_stats_portkey_cache`).
 - **Unit conversion**: the API returns **cents per token**; `$ per million tokens = cents × 1e4`
@@ -68,7 +80,7 @@ never overwritten by the sync.
 - **Not found**: the model is flagged `autoFailed` and keeps its last values (if any) —
   except free models, which are zeroed instead of staying frozen at an old wrong price.
   Models never priced and absent from the API simply stay unpriced (`⚠` in the modal) —
-  no phantom entries are created.
+  no phantom entries are created, and the automatic attempt above runs exactly once for them.
 
 ## Cost calculation
 
