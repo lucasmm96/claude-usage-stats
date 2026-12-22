@@ -13,7 +13,7 @@ function pctStr(part, total) {
 
 let dailyChart = null;
 let _dailyModalTrigger = null;
-let activeRange = 0;
+let activeRange = 'month';
 let currentDateFrom = '';
 let currentDateTo = '';
 let dailySectionInitialized = false;
